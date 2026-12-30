@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Comment=Sums
+Exec=devz-calc
+Icon=devzos-calc
+Categories=Utility;
+Keywords=math;sum;number;
+StartupWMClass=devzos-calc

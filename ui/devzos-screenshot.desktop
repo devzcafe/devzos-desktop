@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Screenshot
+Comment=Take a picture of the screen
+Exec=devz-shot
+Icon=devzos-screenshot
+Categories=Utility;
+Keywords=print;screen;capture;
+StartupWMClass=devzos-screenshot

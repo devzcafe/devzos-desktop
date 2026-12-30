@@ -1,0 +1,12 @@
+* { font-family: Figtree; font-size: 15px; outline: none; text-shadow: none; }
+window { background: #0e1422; color: #dfe6f3; }
+.card { background: #181e2c; border: 1px solid #2c3448; border-radius: 22px; }
+.clock { font-family: "JetBrains Mono"; font-weight: 600; font-size: 84px; } .lock .clock { font-size: 150px; }
+.date { font-size: 19px; color: #aab4c9; } .lock .date { font-size: 23px; color: #dfe6f3; }
+.logo { font-size: 23px; font-weight: 700; } .os { color: #6ea6ff; }
+.avatar { background: #3a5fae; border-radius: 30px; min-width: 60px; min-height: 60px; font-size: 24px; font-weight: 700; }
+.lock .avatar { border-radius: 23px; min-width: 46px; min-height: 46px; font-size: 18px; }
+.name { font-size: 22px; font-weight: 600; } .dim { color: #9aa5bb; font-size: 14px; } .bad { color: #f07a6a; }
+entry { background: #161b28; color: #dfe6f3; border: 1px solid #44526f; border-radius: 12px; min-height: 44px; padding: 0 16px; box-shadow: none; caret-color: #dfe6f3; } entry:focus { border-color: #5b9bff; } entry.wrong { border-color: #c0412f; }
+button { background: #2f384d; color: #dfe6f3; border: none; box-shadow: none; border-radius: 20px; min-height: 40px; padding: 0 16px; font-weight: 600; transition: none; } button:hover, button:focus { background: #3d4966; }
+button.go { background: #2f6fed; border-radius: 23px; min-height: 46px; } button.go:hover, button.go:focus { background: #4a83f2; } button:disabled { background: #232a3b; color: #8a94aa; }

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Photos
+Comment=Your pictures
+Exec=devz-photos
+Icon=devzos-photos
+Categories=Graphics;
+Keywords=picture;image;gallery;wallpaper;
+StartupWMClass=devzos-photos

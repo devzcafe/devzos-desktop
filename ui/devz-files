@@ -1,0 +1,332 @@
+#!/usr/bin/python3 -I
+# devzOS Files. All file work goes through GIO; copying runs beside the window, with a small progress window.
+import sys, time, shutil, hashlib, threading, grp, pwd, stat as st_
+from devzui import *
+GF = Gio.File; Q = 'standard::*,time::modified,trash::*,unix::mode,owner::user,access::*'; HOME = os.path.expanduser('~'); D = GLib.get_user_special_dir; U = GLib.UserDirectory; TH = GLib.get_user_cache_dir() + '/devzos/files'; NOF = Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS
+size = lambda b: f'{b / 1e9:.1f} GB' if b >= 1e9 else f'{b / 1e6:.1f} MB' if b >= 1e5 else f'{b / 1e3:.1f} KB' if b >= 1000 else f'{b} bytes'
+def when(t):
+    d = time.localtime(t); n = time.localtime(); return ago(t) if time.time() - t < 3600 else time.strftime('Today, %H:%M' if d[:3] == n[:3] else '%d %b, %H:%M' if d[0] == n[0] else '%d %b %Y', d)
+CLIP = Gdk.Atom.intern('x-special/gnome-copied-files', False); UL = Gdk.Atom.intern('text/uri-list', False)
+def set_clip(fs, cut):
+    c = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD); u = [f.get_uri() for f in fs]; open(STATE, 'w').write('\n'.join(['cut' if cut else 'copy'] + u)); c.set_text('\n'.join(f.get_path() or f.get_uri() for f in fs), -1); set_clip.t = '\n'.join(f.get_path() or f.get_uri() for f in fs)
+def get_clip():
+    c = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD); s = c.wait_for_contents(CLIP); t = s.get_data().decode(errors='replace') if s and s.get_data() else ''
+    if not t:
+        try: t = open(STATE).read(); x = c.wait_for_text() or ''; t = t if not x or x == '\n'.join(GF.new_for_uri(l).get_path() or l for l in t.split('\n')[1:]) else ''
+        except OSError: t = ''
+    l = [x.strip() for x in t.split('\n') if x.strip()]; return (l[0] == 'cut', [GF.new_for_uri(x) for x in l[1:]]) if l and l[0] in ('cut', 'copy') else (False, [])
+STATE = GLib.get_user_runtime_dir() + '/devzos-files-clip'
+def is_dir(f): return f.query_file_type(NOF, None) == Gio.FileType.DIRECTORY
+def free_name(d, n):
+    b, e = os.path.splitext(n) if not n.startswith('.') else (n, ''); i = 2; f = d.get_child(n)
+    while f.query_exists(None): f = d.get_child(f'{b} {i}{e}'); i += 1
+    return f
+class Work:
+    "copies or moves files into a folder"
+    def __init__(s, win, fs, to, move):
+        s.win, s.fs, s.to, s.move, s.c, s.all = win, fs, to, move, Gio.Cancellable(), None; s.done = s.total = 0; s.n = 0; s.err = []; s.hold = False; s.name = ''; s.t0 = time.time(); s.w = None; threading.Thread(target=s.run, daemon=True).start(); s.tm = GLib.timeout_add(250, s.tick)
+    def count(s, f):
+        i = f.query_info('standard::type,standard::size', NOF, s.c); s.n += 1; s.total += i.get_size() if i.get_file_type() == Gio.FileType.REGULAR else 0
+        if i.get_file_type() == Gio.FileType.DIRECTORY: [s.count(f.get_child(x.get_name())) for x in f.enumerate_children('standard::name', NOF, s.c)]
+    def tick(s):
+        if s.hold: s.t0 += .25; return True
+        if s.w is None and time.time() - s.t0 > .6 and s.tm: s.show()
+        if s.w: p = s.done / s.total if s.total else 0; v = s.done / max(time.time() - s.t0, .1); s.bar.set_fraction(min(p, 1)); s.l1.set_text(s.name); s.l2.set_text(f'{int(p * 100)}%, {size(int(v))} per second'); left = (s.total - s.done) / max(v, 1); s.l3.set_text(f'{int(left / 60) + 1} minutes left' if left > 90 else f'{int(left) + 1} seconds left' if v > 1000 else '')
+        return True
+    def show(s):
+        s.w = cls(Gtk.Window(title='Files', transient_for=s.win, resizable=False), 'devz'); s.w.set_default_size(440, -1); s.bar = Gtk.ProgressBar(); s.l1, s.l2, s.l3 = label('', 'dim'), label('', 'dim'), label('', 'dim'); h = box(False, 8, s.l2); h.pack_end(s.l3, False, False, 0); t = box(False, 8, label(f"{'Moving' if s.move else 'Copying'} {s.n} file{'s' if s.n != 1 else ''}", 'h3')); t.pack_end(button('Cancel', s.c.cancel), False, False, 0); s.w.add(box(True, 10, t, s.l1, s.bar, h, margin=18)); s.w.connect('delete-event', lambda *_: (s.c.cancel(), True)[1]); s.w.show_all()
+    def ask(s, f):
+        "same name in the folder: skip, both or replace"
+        if s.all: return s.all
+        r = []; ev = threading.Event()
+        def q():
+            s.w and s.w.hide(); d = cls(Gtk.Dialog(transient_for=s.win, modal=True, title='Files'), 'devz', 'dlg'); k = Gtk.CheckButton(label='The same for all'); b = box(False, 8, button('Skip', lambda: d.response(1)), button('Keep both', lambda: d.response(2)), button('Replace', lambda: d.response(3), 'go'), halign=Gtk.Align.END)
+            try: a = f.query_info('time::modified', NOF, None).get_attribute_uint64('time::modified')
+            except GLib.Error: a = 0
+            d.get_content_area().add(box(True, 10, label(f'Replace {f.get_basename()}?', 'h3'), label(f'The one in this folder was changed {when(a)}.', 'dim'), k, b, margin=20)); d.show_all(); x = {2: 'both', 3: 'replace'}.get(d.run(), 'skip'); s.all = x if k.get_active() else None; d.destroy(); s.w and s.w.show(); r.append(x); s.hold = False; ev.set(); return False
+        s.hold = True; GLib.idle_add(q); ev.wait(); return r[0]
+    def one(s, a, b, top=True):
+        s.name = a.get_basename(); s.c.set_error_if_cancelled(); d = is_dir(a)
+        if d and (b.equal(a) or b.has_prefix(a)): raise GLib.Error('A folder cannot go into itself')
+        if a.equal(b):
+            if s.move: return
+            b = free_name(b.get_parent(), b.get_basename())
+        elif b.query_exists(None) and not (d and is_dir(b)):
+            x = s.ask(b)
+            if x == 'skip': return
+            if x == 'both': b = free_name(b.get_parent(), b.get_basename())
+            elif is_dir(b) != d: raise GLib.Error(f'{b.get_basename()}: a file and a folder have the same name')
+        if s.move and not (d and b.query_exists(None)):
+            try: a.move(b, Gio.FileCopyFlags.OVERWRITE | Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.NO_FALLBACK_FOR_MOVE, s.c, None, None); return
+            except GLib.Error as e:
+                if not (e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED) or e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.WOULD_RECURSE)): raise
+        if d:
+            b.query_exists(None) or b.make_directory(s.c); [s.one(a.get_child(x), b.get_child(x), False) for x in [i.get_name() for i in a.enumerate_children('standard::name', NOF, s.c)]]
+            if s.move:
+                try: a.delete(None)
+                except GLib.Error: pass # not empty: something was skipped
+        else:
+            base = s.done; a.copy(b, Gio.FileCopyFlags.OVERWRITE | Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA, s.c, lambda c, t, *_: setattr(s, 'done', base + c), ())
+            if s.move: a.delete(None)
+    def run(s):
+        try: [s.count(f) for f in s.fs]
+        except GLib.Error: pass
+        for f in s.fs:
+            try: s.one(f, s.to.get_child(f.get_basename()))
+            except GLib.Error as e:
+                if s.c.is_cancelled(): break
+                s.err.append(e.message)
+        GLib.idle_add(s.end)
+    def end(s): GLib.source_remove(s.tm); s.tm = 0; s.w and s.w.destroy(); s.win.say(s.err[0] if s.err else 'Stopped' if s.c.is_cancelled() else 'Done'); s.move and s.win.load(); return False
+
+class Win(Gtk.ApplicationWindow):
+    say = App.say; ask = App.ask
+    def __init__(s, app, f):
+        super().__init__(application=app, title='Files'); cls(s, 'devz'); s.win = s; s.set_icon_name('system-file-manager'); s.set_default_size(1200, 780); s.set_position(Gtk.WindowPosition.CENTER); s.hist, s.fwd, s.d, s.mon, s.tok = [], [], None, None, 0; s.hidden = False; s.grid = conf.get('files_view', 'grid') == 'grid'; s.theme = Gtk.IconTheme.get_default(); s.pix = {}
+        s.side = cls(box(True, 2), 'side'); s.side.set_size_request(230, -1); ss = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER); ss.add(s.side)
+        b = lambda g, fn, tip: (lambda x: (x.set_tooltip_text(tip), x.set_can_focus(False), x)[2])(button('', fn, 'ic', g=g)); s.back, s.next, s.up = b('prev', s.go_back, 'Back'), b('next', s.go_next, 'Forward'), b('up', s.go_up, 'Up'); s.path = Gtk.Entry(hexpand=True, valign=Gtk.Align.CENTER); s.path.connect('activate', s.typed); s.find = Gtk.SearchEntry(placeholder_text='Search in this folder', valign=Gtk.Align.CENTER, no_show_all=True); s.find.set_size_request(260, -1); s.find.connect('search-changed', lambda *_: s.search())
+        s.vb = b('grid', s.flip, 'Icons or list'); s.plus = b('plus', None, 'New'); s.plus.connect('clicked', lambda w: s.popup(s.new_items(), None)); bar = cls(box(False, 4, s.back, s.next, s.up, margin=10)); bar.pack_start(s.path, True, True, 8); [bar.pack_start(x, False, False, 0) for x in (s.find, b('search', s.find_open, 'Search'), s.vb, s.plus)]
+        s.store = Gtk.ListStore(GdkPixbuf.Pixbuf, str, object, str, str, GObject.TYPE_INT64, GObject.TYPE_INT64); s.iv = Gtk.IconView(model=s.store, pixbuf_column=0, text_column=1, item_width=104, selection_mode=Gtk.SelectionMode.MULTIPLE, activate_on_single_click=False, column_spacing=8, row_spacing=6, margin=14); s.tv = Gtk.TreeView(model=s.store, enable_search=False, rubber_banding=True); s.tv.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
+        c = Gtk.TreeViewColumn('Name'); p, t = Gtk.CellRendererPixbuf(xpad=8, ypad=4), Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=8); c.pack_start(p, False); c.pack_start(t, True); c.set_cell_data_func(p, lambda c, r, m, i, _: r.set_property('pixbuf', s.small(m[i][0]))); c.add_attribute(t, 'text', 1); c.set_expand(True); s.tv.append_column(c)
+        for n, k in (('Changed', 3), ('Size', 4)): c = Gtk.TreeViewColumn(n, Gtk.CellRendererText(xpad=12), text=k); c.set_min_width(150); s.tv.append_column(c)
+        s.iv.connect('item-activated', lambda _, p: s.open_([s.store[p][2]])); s.tv.connect('row-activated', lambda _, p, c: s.open_([s.store[p][2]]))
+        for v in (s.iv, s.tv): v.connect('button-press-event', s.press); v.connect('popup-menu', lambda *_: (s.popup(s.items(), None), True)[1]); v.drag_dest_set(Gtk.DestDefaults.ALL, [Gtk.TargetEntry.new('text/uri-list', 0, 0)], Gdk.DragAction.COPY | Gdk.DragAction.MOVE); v.connect('drag-data-received', s.drop); v.connect('drag-data-get', lambda w, c, d, *_: d.set_uris([f.get_uri() for f, i in s.sel()]))
+        s.iv.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, [Gtk.TargetEntry.new('text/uri-list', 0, 0)], Gdk.DragAction.COPY | Gdk.DragAction.MOVE); s.tv.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, [Gtk.TargetEntry.new('text/uri-list', 0, 0)], Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+        s.body = box(True, 0); s.sc = cls(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER), 'content'); s.sc.add(s.body); s.count, s.free = label('', 'dim'), label('', 'dim'); s.pb = Gtk.ProgressBar(valign=Gtk.Align.CENTER); s.pb.set_size_request(130, -1); f_ = box(False, 10, s.count, margin=12, margin_start=22, margin_end=22); f_.pack_end(s.pb, False, False, 0); f_.pack_end(s.free, False, False, 0)
+        s.note = Gtk.Revealer(halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=22, transition_duration=0); s.nl = Gtk.Label(); s.nl.set_line_wrap(True); s.nl.set_max_width_chars(70); s.note.add(cls(box(False, 0, s.nl), 'toast')); o = Gtk.Overlay(); o.add(s.sc); o.add_overlay(s.note); o.set_overlay_pass_through(s.note, True)
+        r = box(True, 0, bar); r.pack_start(o, True, True, 0); r.pack_start(f_, False, False, 0); h = Gtk.Box(); h.pack_start(ss, False, False, 0); h.pack_start(r, True, True, 0); s.add(h); s.connect('key-press-event', s.key); s.connect('destroy', lambda *_: s.mon and s.mon.cancel()); s.vm = Gio.VolumeMonitor.get(); [s.vm.connect(e, lambda *_: later(f'side{id(s)}', s.places, 200)) for e in ('mount-added', 'mount-removed', 'volume-added', 'volume-removed')]; s.places(); s.show_all(); s.go(f)
+    # ---- places
+    def places(s):
+        P = [('Home', 'home', HOME), ('Documents', 'doc', D(U.DIRECTORY_DOCUMENTS)), ('Downloads', 'download', D(U.DIRECTORY_DOWNLOAD)), ('Music', 'music', D(U.DIRECTORY_MUSIC)), ('Pictures', 'photo', D(U.DIRECTORY_PICTURES)), ('Videos', 'camera', D(U.DIRECTORY_VIDEOS)), ('htdocs', 'code', HOME + '/htdocs')]; s.pl = []; ws = []
+        def add(t, g, f, fn=None, ej=None):
+            b = Gtk.Button(); h = box(False, 12, glyph(g, 18), label(t)); b.add(h); b.connect('clicked', lambda *_: fn() if fn else s.go(f)); ws.append(b); f and s.pl.append((b, f))
+            if ej: e = Gtk.EventBox(); e.add(glyph('up', 15)); e.set_tooltip_text('Take out safely'); h.pack_end(e, False, False, 0); e.connect('button-press-event', lambda *_: (ej(), True)[1])
+        for t, g, p in P: p and os.path.isdir(p) and (p != HOME or t == 'Home') and add(t, g, GF.new_for_path(p))
+        add('Trash', 'trash', GF.new_for_uri('trash:///')); add('Computer', 'disk', GF.new_for_path('/'))
+        def end(o, r, fn, what):
+            try: fn(r); s.say(what)
+            except GLib.Error as e: s.say(e.message)
+        for m in s.vm.get_mounts():
+            if m.is_shadowed(): continue
+            add(m.get_name(), 'usb', m.get_root(), ej=(lambda m=m: m.eject_with_operation(0, Gtk.MountOperation(parent=s), None, lambda o, r: end(o, r, o.eject_with_operation_finish, 'You can take it out now')) if m.can_eject() else m.unmount_with_operation(0, Gtk.MountOperation(parent=s), None, lambda o, r: end(o, r, o.unmount_with_operation_finish, 'You can take it out now'))))
+        for v in s.vm.get_volumes():
+            if not v.get_mount() and v.can_mount(): add(v.get_name(), 'usb', None, lambda v=v: v.mount(0, Gtk.MountOperation(parent=s), None, lambda o, r: (end(o, r, o.mount_finish, 'Ready'), o.get_mount() and s.go(o.get_mount().get_root()))))
+        refill(s.side, ws); s.mark()
+    def mark(s): [on(b, 'on', bool(s.d) and f.equal(s.d)) for b, f in s.pl]
+    # ---- moving about
+    def go(s, f, keep=True):
+        if not f.query_exists(None): return s.say('This folder is not there any more')
+        if s.d and keep: s.hist.append(s.d); s.fwd = []
+        s.d = f; s.find.hide(); s.find.set_text(''); s.load(True)
+        if s.mon: s.mon.cancel()
+        try: s.mon = f.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None); s.mon.connect('changed', lambda *_: later(f'load{id(s)}', lambda: s.d and s.load(), 300))
+        except GLib.Error: s.mon = None
+    def go_back(s): s.hist and (s.fwd.append(s.d), s.go(s.hist.pop(), False))
+    def go_next(s): s.fwd and (s.hist.append(s.d), s.go(s.fwd.pop(), False))
+    def go_up(s): p = s.d.get_parent(); p and s.go(p)
+    def typed(s, e): t = os.path.expanduser(e.get_text().strip()); t = HOME if t == 'Home' else t; f = GF.new_for_uri(t) if '://' in t else GF.new_for_path(t); s.go(f) if f.query_file_type(0, None) == Gio.FileType.DIRECTORY else f.query_exists(None) and s.launch(f) or s.say('There is no such folder'); s.view().grab_focus()
+    def view(s): return s.iv if s.grid else s.tv
+    def flip(s): s.grid = not s.grid; conf.set(files_view='grid' if s.grid else 'list'); s.load(True)
+    def find_open(s): s.find.set_visible(not s.find.get_visible()); s.find.grab_focus() if s.find.get_visible() else (s.find.set_text(''), s.load(True))
+    def small(s, p):
+        k = id(p)
+        if k not in s.pix: s.pix[k] = (p.scale_simple(22, max(int(22 * p.get_height() / p.get_width()), 1), GdkPixbuf.InterpType.BILINEAR), p)
+        return s.pix[k][0]
+    def icon(s, i, f):
+        g = i.get_icon(); p = f.get_path(); n = 'folder-code' if p == HOME + '/htdocs' else None; k = n or (g.to_string() if g else '')
+        if k not in s.pix:
+            z = s.theme.lookup_icon(n, 52, Gtk.IconLookupFlags.FORCE_SIZE) if n else s.theme.lookup_by_gicon(g, 52, Gtk.IconLookupFlags.FORCE_SIZE) if g else None
+            try: s.pix[k] = z.load_icon()
+            except (GLib.Error, AttributeError): s.pix[k] = s.theme.load_icon('text-x-generic', 52, Gtk.IconLookupFlags.FORCE_SIZE)
+        return s.pix[k]
+    def load(s, top=False):
+        f = s.d; s.tok += 1; tok = s.tok; keep = {x.get_uri() for x, _ in s.sel()} if not top else set()
+        def work():
+            try: return [(f.get_child(i.get_name()), i) for i in f.enumerate_children(Q, 0, None)]
+            except GLib.Error as e: return e.message
+        bg(work, lambda r: s.tok == tok and s.fill(r if r is not None else 'It could not be opened', top, keep))
+    def fill(s, r, top=False, keep=(), found=False):
+        home = s.d.get_path() == HOME; p = s.d.get_path(); s.path.set_text('Home' if home else p or ('Trash' if s.d.get_uri().startswith('trash') else s.d.get_uri())); s.set_title('Files' if home else f'{os.path.basename(p or "Trash") or "Computer"}, Files'); s.back.set_sensitive(bool(s.hist)); s.next.set_sensitive(bool(s.fwd)); s.up.set_sensitive(bool(s.d.get_parent())); s.mark(); adj = s.sc.get_vadjustment().get_value()
+        for w in (s.iv, s.tv): w.get_parent() and w.get_parent().remove(w)
+        if isinstance(r, str): refill(s.body, [card(row('It cannot be opened', r))]); s.body.get_children()[0].set_property('margin', 20); return
+        r = [x for x in r if s.hidden or not x[1].get_is_hidden()]; r.sort(key=lambda x: (x[1].get_file_type() != Gio.FileType.DIRECTORY, GLib.utf8_collate_key_for_filename(x[1].get_display_name().lower(), -1))); s.iv.set_model(None); s.tv.set_model(None); s.store.clear(); th = []; nd = 0
+        for f, i in r:
+            d = i.get_file_type() == Gio.FileType.DIRECTORY; nd += d; m = i.get_attribute_uint64('time::modified'); z = i.get_size(); it = s.store.append([s.icon(i, f), i.get_display_name(), (f, i), when(m) if m else '', 'Folder' if d else size(z), m, z])
+            if (i.get_content_type() or '').startswith('image/') and f.get_path() and z < 40e6: th.append((f.get_path(), m, it))
+        s.iv.set_model(s.store); s.tv.set_model(s.store); refill(s.body, []); H = lambda t: label(t, 'h2', margin_start=22, margin_top=14)
+        if not r: s.body.pack_start(label('The trash is empty' if s.d.get_uri().startswith('trash') else 'Nothing found' if found else 'This folder is empty', 'dim', margin=26), False, False, 0)
+        rec = s.recent() if home and not found else []; nf = len(r) - nd
+        if home and not found and s.grid: s.body.pack_start(H('Folders'), False, False, 0)
+        s.body.pack_start(s.view(), not rec, True, 0)
+        if rec: s.body.pack_start(H('Recent files'), False, False, 0); t = table(['Name', 'Folder', 'Changed', 'Size'], rec); t.set_property('margin', 22); t.set_margin_top(8); s.body.pack_start(t, False, False, 0)
+        if s.d.get_uri().startswith('trash') and r: b = box(False, 8, button('Empty the trash', s.empty, 'red', g='trash'), margin=20); s.body.pack_start(b, False, False, 0); s.body.reorder_child(b, 0)
+        s.body.show_all(); top or GLib.idle_add(lambda: (s.sc.get_vadjustment().set_value(adj), False)[1]); q = lambda n, w: f"{n} {w}{'s' if n != 1 else ''}"; s.base = ', '.join(x for x in (q(nd, 'folder') if nd else '', q(nf, 'file') if nf else '') if x) or 'Empty'; s.count.set_text(s.base)
+        if keep: [s.iv.select_path(Gtk.TreePath(n)) if s.grid else s.tv.get_selection().select_path(Gtk.TreePath(n)) for n, x in enumerate(s.store) if x[2][0].get_uri() in keep]
+        try: u = shutil.disk_usage(p or HOME); s.free.set_text(f'{u.free / 1e9:.0f} GB free of {u.total / 1e9:.0f} GB'); s.pb.set_fraction(1 - u.free / max(u.total, 1))
+        except OSError: s.free.set_text('')
+        top and s.view().grab_focus(); th and bg(lambda tok=s.tok: s.thumbs(th, tok))
+    def thumbs(s, th, tok):
+        for p, m, it in th:
+            if s.tok != tok: return
+            c = f'{TH}/{hashlib.md5(f"{p}{m}".encode()).hexdigest()}.png'
+            try:
+                if not os.path.exists(c): os.makedirs(TH, exist_ok=True); GdkPixbuf.Pixbuf.new_from_file_at_scale(p, 72, 52, True).apply_embedded_orientation().savev(c, 'png', [], [])
+                x = GdkPixbuf.Pixbuf.new_from_file(c)
+            except (GLib.Error, OSError): continue
+            GLib.idle_add(lambda it=it, x=x: (s.tok == tok and s.store.iter_is_valid(it) and s.store.set_value(it, 0, x), False)[1])
+    def recent(s):
+        o = []
+        if not conf.num('recent', 1): return o
+        for i in sorted(Gtk.RecentManager.get_default().get_items(), key=lambda i: -(i.get_modified().to_unix() if hasattr(i.get_modified(), 'to_unix') else i.get_modified())):
+            p = GF.new_for_uri(i.get_uri()).get_path()
+            if not p or not os.path.isfile(p): continue
+            t = os.stat(p); b = cls(Gtk.Button(halign=Gtk.Align.START), 'rowbtn'); b.add(box(False, 10, glyph({'image': 'photo', 'audio': 'music', 'video': 'film'}.get((i.get_mime_type() or '').split('/')[0], 'code' if re.search(r'\.(php|js|css|html?|py|json|sql|ini)$', p) else 'doc'), 17), label(os.path.basename(p), max_width_chars=40))); b.connect('clicked', lambda _, p=p: s.launch(GF.new_for_path(p))); d = os.path.dirname(p); o.append([b, label('Home' if d == HOME else os.path.relpath(d, HOME) if d.startswith(HOME + '/') else d, 'dim', max_width_chars=30), label(when(t.st_mtime), 'dim'), label(size(t.st_size), 'dim')])
+            if len(o) == 5: break
+        return o
+    def search(s):
+        q = s.find.get_text().strip().lower(); s.tok += 1; tok = s.tok; root = s.d
+        if not q: return s.load(True)
+        def work():
+            o = []; p = root.get_path(); n = 0
+            for r, ds, fs in os.walk(p) if p else []:
+                ds[:] = [d for d in ds if s.hidden or d[0] != '.']; n += 1
+                if s.tok != tok or len(o) > 300 or n > 40000: break
+                for x in ds + fs:
+                    if q in x.lower():
+                        f = GF.new_for_path(os.path.join(r, x))
+                        try: o.append((f, f.query_info(Q, 0, None)))
+                        except GLib.Error: pass
+            return o
+        bg(work, lambda r: s.tok == tok and r is not None and s.fill(r, True, found=True) or s.find.grab_focus_without_selecting())
+    # ---- work on the chosen files
+    def sel(s): return [s.store[p][2] for p in (s.iv.get_selected_items() if s.grid else s.tv.get_selection().get_selected_rows()[1])]
+    def files(s): return [f for f, _ in s.sel()]
+    def launch(s, f):
+        try: i = f.query_info('standard::content-type,access::can-execute', 0, None); Gio.AppInfo.get_default_for_type(i.get_content_type(), False).launch([f], None); Gtk.RecentManager.get_default().add_item(f.get_uri())
+        except (GLib.Error, AttributeError): s.open_with(f)
+        return True
+    def open_(s, l):
+        for f, i in l:
+            if i.get_file_type() == Gio.FileType.DIRECTORY: s.go(f) if len(l) == 1 else Win(s.get_application(), f)
+            elif s.d.get_uri().startswith('trash'): return s.say('Put it back first, then open it')
+            else: s.launch(f)
+    def open_with(s, f):
+        d = Gtk.AppChooserDialog.new(s, 0, f); cls(d, 'devz', 'dlg'); d.get_widget().set_show_other(True); r = d.run(); a = d.get_app_info(); d.destroy()
+        if r == Gtk.ResponseType.OK and a: a.launch([f], None)
+    def paste(s):
+        cut, fs = get_clip(); fs = [f for f in fs if f.query_exists(None)]
+        if not fs: return s.say('Nothing to paste')
+        Work(s, fs, s.d, cut); cut and os.path.exists(STATE) and os.remove(STATE)
+    def rename(s):
+        l = s.files()
+        if len(l) != 1: return
+        n = l[0].get_basename(); v = s.ask('Rename', [('n', 'New name', False, n)], 'Rename')
+        if v and v['n'].strip() and v['n'] != n:
+            try: ('/' in v['n']) and s.say('A name cannot hold /') or l[0].set_display_name(v['n'].strip(), None); s.load()
+            except GLib.Error as e: s.say(e.message)
+    def bin(s, forever=False):
+        l = s.files(); tr = s.d.get_uri().startswith('trash'); n = l and (l[0].get_basename() if len(l) == 1 else f'{len(l)} items')
+        if not l: return
+        if (tr or forever):
+            if s.ask(f'Delete {n}?', go='Delete', text='This cannot be undone.', red=True) is not None: s.wipe(l)
+            return
+        def w():
+            for f in l: f.trash(None)
+            return True
+        bg(w, lambda r: (s.say(f'{n} moved to the trash') if r else s.ask(f'{n} cannot go to the trash', go='Delete for good', text='Delete it for good instead? This cannot be undone.', red=True) is not None and s.wipe(l), s.load()))
+    def wipe(s, l):
+        def rm(f):
+            if f.query_file_type(NOF, None) == Gio.FileType.DIRECTORY and not f.get_uri().startswith('trash'): [rm(f.get_child(n)) for n in [i.get_name() for i in f.enumerate_children('standard::name', NOF, None)]]
+            f.delete(None)
+        def w():
+            e = ''
+            for f in l:
+                try: rm(f)
+                except GLib.Error as x: e = x.message
+            return e
+        bg(w, lambda e: (s.say(e or 'Deleted'), s.load()))
+    def empty(s):
+        if s.ask('Empty the trash?', go='Empty', text='Everything in it is deleted. This cannot be undone.', red=True) is not None: s.wipe([x[2][0] for x in s.store])
+    def restore(s):
+        e = ''
+        for f, i in s.sel():
+            t = i.get_attribute_byte_string('trash::orig-path')
+            try: g = GF.new_for_path(t); g.get_parent().query_exists(None) or g.get_parent().make_directory_with_parents(None); f.move(free_name(g.get_parent(), g.get_basename()), Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, None, None, None)
+            except (GLib.Error, TypeError) as x: e = str(getattr(x, 'message', x))
+        s.say(e or 'Put back'); s.load()
+    def new(s, kind):
+        t = {'d': ('New folder', 'New folder'), 'f': ('New file', 'new.txt'), 'p': ('New PHP file', 'index.php')}[kind]; v = s.ask(t[0], [('n', 'Name', False, t[1])], 'Create')
+        if not v or not v['n'].strip(): return
+        f = s.d.get_child(v['n'].strip())
+        try: f.make_directory(None) if kind == 'd' else f.create(0, None).write_all(b'<?php\n\n' if kind == 'p' else b'', None)
+        except GLib.Error as e: s.say(e.message)
+        s.load()
+    def props(s):
+        l = s.sel() or [(s.d, s.d.query_info(Q, 0, None))]; f, i = l[0]; d = cls(Gtk.Dialog(transient_for=s, title='Properties'), 'devz', 'dlg'); d.set_default_size(420, -1); z = label('Counting...'); R = lambda k, v: (lambda b: (b.get_children()[0].set_size_request(90, -1), b)[1])(box(False, 14, label(k, 'dim'), v if isinstance(v, Gtk.Widget) else label(v, selectable=True, max_width_chars=36))); dr = i.get_file_type() == Gio.FileType.DIRECTORY; m = i.get_attribute_uint32('unix::mode'); p = f.get_path()
+        im = Gtk.Image.new_from_pixbuf(s.icon(i, f)); t = box(False, 14, im, box(True, 0, label(i.get_display_name() if len(l) == 1 else f'{len(l)} items', 'h3', max_width_chars=30), label('Folder' if dr else Gio.content_type_get_description(i.get_content_type() or ''), 'dim'), valign=Gtk.Align.CENTER)); rows = [t, R('Location', os.path.dirname(p) if p else ''), R('Size', z), R('Changed', when(i.get_attribute_uint64('time::modified'))), R('Owner', i.get_attribute_string('owner::user') or '')]
+        if len(l) == 1 and p and not dr and i.get_attribute_string('owner::user') == GLib.get_user_name(): rows.append(box(False, 12, switch(m & 0o100, lambda v: os.chmod(p, (m | (m & 0o444) >> 2) if v else m & ~0o111)), label('May run as a program')))
+        def cnt():
+            n = b = 0
+            for g, _ in l:
+                q = g.get_path()
+                if not q: continue
+                if os.path.isdir(q) and not os.path.islink(q):
+                    for r, ds, fs in os.walk(q):
+                        for x in fs: n += 1; b += os.lstat(os.path.join(r, x)).st_size
+                else: n += 1; b += os.lstat(q).st_size
+            return n, b
+        alive = [1]; d.connect('destroy', lambda *_: alive.clear()); bg(cnt, lambda r: alive and z.set_text(f'{size(r[1])}, {r[0]} files' if r and (dr or len(l) > 1) else size(r[1]) if r else 'Not known')); b = box(False, 0, button('Close', d.destroy), halign=Gtk.Align.END, margin_top=8); d.get_content_area().add(box(True, 9, *rows, b, margin=20)); d.show_all()
+    def new_items(s): return [('folder', 'Folder', lambda: s.new('d'), ''), ('doc', 'Empty file', lambda: s.new('f'), ''), ('code', 'PHP file', lambda: s.new('p'), '')] + ([('globe', 'Local site', lambda: spawn('devz-devcenter', 'new'), '')] if os.path.exists('/etc/devzos/devkit') else [])
+    def items(s):
+        l = s.sel(); one = l[0] if len(l) == 1 else None; p = (one[0] if one else s.d).get_path(); d = not l or one and one[1].get_file_type() == Gio.FileType.DIRECTORY; code = shutil.which('code')
+        if s.d.get_uri().startswith('trash'): return [('restart', 'Put back', s.restore, ''), ('trash', 'Delete for good', s.bin, 'Delete')] if l else [('trash', 'Empty the trash', s.empty, '')]
+        T = [('terminal', 'Open in terminal', lambda: spawn('devz-terminal', f'--working-directory={p}'), '')] if d and p else []; T += [('code', 'Open in VS Code', lambda: spawn('code', p), '')] if code and p else []; T += [('git', 'Open in Git', lambda: spawn('devz-git', p), '')] if d and p and os.path.isdir(p + '/.git') and shutil.which('git') else []
+        if not l: return [('plus', 'New', s.new_items(), ''), ('copy', 'Paste', s.paste, 'Ctrl+V')] + T + [None, ('eye', 'Hide hidden files' if s.hidden else 'Show hidden files', s.toggle, 'Ctrl+H'), ('info', 'Properties', s.props, 'Alt+Enter')]
+        ar = one and re.search(r'\.(zip|tar|gz|tgz|xz|bz2|7z|rar|zst)$', one[1].get_name().lower()); arg = [f.get_path() for f, _ in l if f.get_path()]
+        A = [('folder', 'Open', lambda: s.open_(l), 'Enter')] + ([('app', 'Open with...', lambda: s.open_with(one[0]), '')] if one and not d else []) + T + ([('box', 'Take out here', lambda: spawn('file-roller', '--extract-here', *arg), '')] if ar else [])
+        return A + [None, ('close', 'Cut', lambda: set_clip(s.files(), True), 'Ctrl+X'), ('copy', 'Copy', lambda: set_clip(s.files(), False), 'Ctrl+C')] + ([('copy', 'Paste into it', lambda: (s.go(one[0]), s.paste()), '')] if one and d else []) + ([('edit', 'Rename', s.rename, 'F2')] if one else []) + [('layers', 'Compress', lambda: spawn('file-roller', '--add', *arg), ''), ('trash', 'Move to trash', s.bin, 'Delete'), None, ('info', 'Properties', s.props, 'Alt+Enter')]
+    def toggle(s): s.hidden = not s.hidden; s.load(True)
+    def popup(s, l, e):
+        def make(l):
+            m = Gtk.Menu()
+            for x in l:
+                if not x: m.append(Gtk.SeparatorMenuItem()); continue
+                g, t, fn, k = x; i = Gtk.MenuItem(); h = box(False, 12, glyph(g, 17), Gtk.Label(label=t)); k and h.pack_end(label(k, 'dim'), False, False, 0); i.add(h); m.append(i); i.set_submenu(make(fn)) if isinstance(fn, list) else i.connect('activate', lambda _, fn=fn: fn())
+            return m
+        m = make(l); m.attach_to_widget(s); cls(m, 'fmenu'); m.show_all(); s._m = m; m.popup_at_pointer(e) if e else m.popup_at_widget(s.plus, Gdk.Gravity.SOUTH_EAST, Gdk.Gravity.NORTH_EAST, None)
+    def press(s, w, e):
+        if e.type != Gdk.EventType.BUTTON_PRESS: return False
+        if e.button == 8: s.go_back(); return True
+        if e.button == 9: s.go_next(); return True
+        if e.button != 3: return False
+        if s.grid:
+            p = w.get_path_at_pos(int(e.x), int(e.y))
+            if not p: w.unselect_all()
+            elif not w.path_is_selected(p): w.unselect_all(); w.select_path(p)
+        else:
+            p = w.get_path_at_pos(int(e.x), int(e.y)); g = w.get_selection()
+            if not p: g.unselect_all()
+            elif not g.path_is_selected(p[0]): g.unselect_all(); g.select_path(p[0])
+        s.popup(s.items(), e); return True
+    def drop(s, w, c, x, y, d, inf, t):
+        fs = [GF.new_for_uri(u) for u in d.get_uris() or []]; to = s.d; p = w.get_path_at_pos(x, y); p = p[0] if isinstance(p, tuple) else p
+        if p and s.store[p][2][1].get_file_type() == Gio.FileType.DIRECTORY and s.store[p][2][0].get_uri() not in [f.get_uri() for f in fs]: to = s.store[p][2][0]
+        fs = [f for f in fs if not (f.get_parent() and f.get_parent().equal(to))]; c.finish(bool(fs), False, t); w.stop_emission_by_name('drag-data-received')
+        if fs and not to.get_uri().startswith('trash'): Work(s, fs, to, os.stat(fs[0].get_path()).st_dev == os.stat(to.get_path()).st_dev if fs[0].get_path() and to.get_path() and c.get_selected_action() != Gdk.DragAction.COPY or (fs[0].get_path() and to.get_path() and Gtk.drag_get_source_widget(c) and os.stat(fs[0].get_path()).st_dev == os.stat(to.get_path()).st_dev) else False)
+    def key(s, w, e):
+        k = Gdk.keyval_name(e.keyval); C, A, S = (bool(e.state & x) for x in (Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.MOD1_MASK, Gdk.ModifierType.SHIFT_MASK)); typing = isinstance(s.get_focus(), Gtk.Entry); T = {'c': lambda: set_clip(s.files(), False), 'x': lambda: set_clip(s.files(), True), 'v': s.paste, 'a': lambda: s.iv.select_all() if s.grid else s.tv.get_selection().select_all()}
+        if typing and k == 'Escape': s.find.get_visible() and s.find_open(); s.view().grab_focus(); return True
+        if C and k.lower() in T and not typing: T[k.lower()](); return True
+        O = {('h', 1, 0): s.toggle, ('l', 1, 0): s.path.grab_focus, ('f', 1, 0): s.find_open, ('n', 1, 0): lambda: s.new('d') if S else Win(s.get_application(), s.d), ('w', 1, 0): s.destroy, ('Left', 0, 1): s.go_back, ('Right', 0, 1): s.go_next, ('Up', 0, 1): s.go_up, ('Return', 0, 1): s.props, ('F5', 0, 0): lambda: s.load(True)}; f = O.get((k.lower() if len(k) == 1 else k, int(C), int(A))) or (not typing and {'F2': s.rename, 'Delete': lambda: s.bin(S), 'BackSpace': s.go_back}.get(k))
+        if f: f(); return True
+        return False
+from gi.repository import GObject
+class Files(App):
+    def do_command_line(s, cl):
+        s.css or s.style(); a = [x for x in cl.get_arguments()[1:] if x[:2] != '--'] or [HOME]
+        for x in a:
+            f = cl.create_file_for_arg(x)
+            if f.query_exists(None) and f.query_file_type(0, None) != Gio.FileType.DIRECTORY: f = f.get_parent()
+            Win(s, f if f.query_exists(None) else GF.new_for_path(HOME)).present()
+        return 0
+Files('devzos-files', 'Files', []).run(sys.argv)

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Media
+Comment=Songs and videos
+Exec=devz-media
+Icon=devzos-media
+Categories=AudioVideo;
+Keywords=music;song;video;player;
+StartupWMClass=devzos-media

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Devz Corner
+Comment=Developer environments, local web server, sites and databases
+Exec=devz-devcenter %U
+Icon=devzos-devcenter
+Categories=Development;
+Keywords=dev center;environment;python;node;flutter;docker;apache;mysql;php;server;site;database;localhost;
+StartupWMClass=devzos-devcenter

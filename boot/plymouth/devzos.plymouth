@@ -1,0 +1,7 @@
+[Plymouth Theme]
+Name=devzOS
+Description=devzOS boot screen
+ModuleName=script
+[script]
+ImageDir=/usr/share/plymouth/themes/devzos
+ScriptFile=/usr/share/plymouth/themes/devzos/devzos.script

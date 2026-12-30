@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Git
+Comment=Changes, history and branches
+Exec=devz-git %f
+TryExec=git
+Icon=devzos-git
+Categories=Development;
+Keywords=commit;branch;push;version;
+StartupWMClass=devzos-git

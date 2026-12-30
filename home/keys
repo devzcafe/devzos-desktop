@@ -1,0 +1,19 @@
+key "Ctrl+Alt+t" devz-terminal
+key "Super+t" devz-terminal
+key "Super+e" devz-files
+key "Super+l" dm-tool lock
+key "Ctrl+Alt+Delete" pkill -USR2 -x devz-shell
+key "Alt+F2" pkill -USR1 -x devz-shell
+key "Print" devz-shot
+key "Shift+Print" devz-shot screen
+key "Super+Shift+s" devz-shot
+key "Super+Tab" pkill -WINCH -x devz-shell
+key "Ctrl+Shift+Escape" devz-monitor
+key "XF86AudioRaiseVolume" wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+
+key "XF86AudioLowerVolume" wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+key "XF86AudioMute" wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+key "XF86MonBrightnessUp" brightnessctl -q -c backlight set 5%+
+key "XF86MonBrightnessDown" brightnessctl -q -c backlight --min-value=5% set 5%-
+key "XF86PowerOff" pkill -USR2 -x devz-shell
+key "Super+i" devz-settings
+key "Super+space" /usr/libexec/devz-apply lang

@@ -1,0 +1,17 @@
+[global]
+font = Figtree 11
+width = (260, 360)
+origin = top-right
+offset = (16, 16)
+frame_width = 1
+frame_color = "#2c3448"
+background = "#181e2c"
+foreground = "#dfe6f3"
+padding = 14
+horizontal_padding = 16
+gap_size = 8
+corner_radius = 12
+icon_theme = devzOS, Adwaita
+enable_recursive_icon_lookup = true
+[urgency_critical]
+frame_color = "#c0412f"

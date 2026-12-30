@@ -1,0 +1,191 @@
+#!/usr/bin/python3 -I
+# devzOS installer, the part you see. Nothing is written to a disk before the last question. --demo never writes at all
+import sys, time, json, pwd
+from devzui import *
+LIVE = os.path.isdir('/run/live/medium'); DEMO = '--demo' in sys.argv or not LIVE; RUN = '/usr/libexec/devz-install-run'; UEFI = os.path.isdir('/sys/firmware/efi'); C = catalog()
+P = dict(lang='en_US', kb='us', avro=True, tz='Asia/Dhaka', mode='erase', disk='', encrypt=False, phrase='', tools=[], servers=True, name='', user='', host='devzos', password='', autologin=False, theme='dark', bar='float', root='', efi='', home='', swap='', format_home=False)
+LANGS = [('en_US', 'English', 'United States'), ('bn_BD', 'বাংলা', 'বাংলাদেশ'), ('en_GB', 'English', 'United Kingdom'), ('hi_IN', 'हिन्दी', 'भारत'), ('es_ES', 'Español', 'España'), ('fr_FR', 'Français', 'France')]
+gb = lambda b: f'{b / 1e9:.0f} GB' if b >= 1e9 else f'{b / 1e6:.0f} MB'
+def disks():
+    try: d = json.loads(text('lsblk', '-Jbpo', 'NAME,SIZE,TYPE,MODEL,FSTYPE,LABEL,MOUNTPOINT,PARTTYPE,RM,TRAN'))['blockdevices']
+    except (ValueError, KeyError): return []
+    med = text('findmnt', '-no', 'SOURCE', '/run/live/medium'); return [x for x in d if x['type'] == 'disk' and not x['name'].startswith(('/dev/zram', '/dev/loop')) and not (med and med.startswith(x['name'])) and int(x['size']) > 8e9]
+def free(disk):
+    f = [float(l.split(':')[3][:-3]) * 1048576 for l in out('parted', '-sm', disk, 'unit', 'MiB', 'print', 'free')[1].split('\n') if l.rstrip(';').endswith(':free')]; return max(f, default=0)
+class Inst(Gtk.Application):
+    say = App.say; ask = App.ask
+    def __init__(s): super().__init__(application_id='org.devzos.installer'); GLib.set_prgname('devzos-installer'); Gdk.set_program_class('devzos-installer'); s.n = 0; s.win = None; s.dl = []; s.working = False; s.net = None
+    def do_activate(s):
+        if s.win: return s.win.present()
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), load_css(), 900); s.win = cls(Gtk.ApplicationWindow(application=s, title='Install devzOS'), 'devz'); s.win.set_default_size(1100, 740); s.win.set_position(Gtk.WindowPosition.CENTER); s.win.set_icon_name('devzos-installer'); s.win.connect('delete-event', lambda *_: s.working)
+        s.side = cls(box(True, 2), 'side'); s.side.set_size_request(230, -1); s.sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER); s.bar = box(False, 8, margin=18, margin_start=30, margin_end=30); s.note = Gtk.Revealer(halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=12, transition_duration=0); s.nl = Gtk.Label(); s.note.add(cls(box(False, 0, s.nl), 'toast')); o = Gtk.Overlay(); o.add(s.sc); o.add_overlay(s.note); r = box(True, 0); r.pack_start(o, True, True, 0); r.pack_start(s.bar, False, False, 0); h = Gtk.Box(); h.pack_start(s.side, False, False, 0); h.pack_start(r, True, True, 0); s.win.add(h); s.show(int(next((a[7:] for a in sys.argv if a.startswith('--page=')), 0))); s.win.show_all(); s.win.present(); s.check()
+    def check(s, then=None):
+        def d(ok): s.net = bool(ok); ok or P.update(tools=[], prof=[]); s.working or s.n > 8 or s.sidebar(); then and then()
+        bg(online, d)
+    def show(s, n):
+        s.n = n; s.tick = None; s.sidebar()
+        t, sub, ws = PAGES[n][1](s); v = box(True, 12, label(t, 'h1'), label(sub, 'dim', margin_bottom=8), *ws, margin=30, margin_bottom=10); c = s.sc.get_child(); c and c.destroy(); s.sc.add(v); s.sc.show_all(); s.foot()
+    def sidebar(s): # the tools are downloaded, so their page is there only with internet
+        n = s.n; a = [box(False, 8, glyph('logo', 28), Gtk.Label(use_markup=True, label='<span size="17000" weight="600">devz<span foreground="#5b9bff">OS</span></span>'), margin=10, margin_bottom=18)]; k = 0
+        for i, (t, _) in enumerate(PAGES):
+            if i == 5 and not s.net and n != 5: continue
+            k += 1; d = cls(Gtk.Label(label=str(k)) if i >= n else glyph('check', 13, True), 'num', 'now' if i == n else 'ok' if i < n else 'later'); e = cls(box(False, 12, cls(d, 'dotn'), label(t, *(['b'] if i == n else [])), margin=4, margin_start=10), 'stepr'); a.append(e)
+        refill(s.side, a); s.side.pack_end(label('devzOS 1.0' + (' (demo)' if DEMO else ''), 'dim', margin=12), False, False, 0); s.side.show_all()
+    def back(s): s.show(s.n - (2 if s.n == 6 and not s.net else 1))
+    def foot(s):
+        nx = button('Install' if s.n == 8 else 'Next', s.next, 'go'); refill(s.bar, [button('Quit', lambda: s.ask('Stop installing?', go='Quit', text='Nothing has changed on your disk.') is not None and s.win.destroy(), 'flat')] if s.n < 9 else [])
+        if s.n < 9: s.bar.pack_end(nx, False, False, 0); s.n and s.bar.pack_end(button('Back', s.back), False, False, 0)
+        s.bar.show_all()
+    def next(s):
+        e = CHECK[s.n](s) if s.n in CHECK else None
+        if e: s.say(e, 6)
+        elif s.n == 8: s.confirm()
+        elif s.n == 2: s.bar.set_sensitive(False); s.say('Checking the internet...', 8); s.check(lambda: (s.bar.set_sensitive(True), s.note.set_reveal_child(False), s.show(3)))
+        else: s.show(s.n + (2 if s.n == 4 and not s.net else 1))
+    def confirm(s):
+        d = next((x for x in s.dl if x['name'] == P['disk']), None)
+        if P['mode'] == 'erase': q = (f"Erase this disk?", f"{(d or {}).get('model') or 'Internal disk'}, {gb(int(d['size'])) if d else ''}. Everything on it will be gone, also Windows if it is there. This cannot be undone.", 'Erase and install')
+        elif P['mode'] == 'space': q = ('Install into the free space?', 'What is already on the disk stays. Still, keep a copy of important files somewhere else.', 'Install')
+        else: q = ('Format and install?', f"{P['root']} will be formatted" + (f" and {P['home']} too" if P['home'] and P['format_home'] else '') + '. What is on it now will be gone. This cannot be undone.', 'Format and install')
+        if s.ask(q[0], go=q[2], text=q[1], red=P['mode'] != 'space') is not None: s.show(9); s.install()
+    def install(s):
+        s.working = True; s.t0 = time.time()
+        def line(l):
+            k, _, v = l.partition(' ')
+            if k == 'STEP': s.mark(int(v))
+            elif k == 'PCT': s.pct(int(v))
+            elif k == 'MSG': s.now.set_text('Setting up ' + C.get(v, {}).get('Name', v))
+            elif k == 'WARN': s.warn.append(v)
+            elif k == 'FAIL': s.err = v
+            if k in ('LOG', 'FAIL', 'WARN'): s.log.append(l); s.tv.get_buffer().insert(s.tv.get_buffer().get_end_iter(), (v or l) + '\n')
+        s.warn, s.log, s.err = [], [], None
+        def work():
+            if DEMO:
+                for i, p in enumerate((2, 30, 68, 71, 80, 95)): GLib.idle_add(line, f'STEP {i}'); GLib.idle_add(line, f'PCT {p}'); time.sleep(.8)
+                return True
+            p = subprocess.Popen(['sudo', '-n', RUN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace'); p.stdin.write(json.dumps(P)); p.stdin.close(); ok = False
+            for l in p.stdout: l = l.rstrip(); ok = ok or l == 'DONE'; GLib.idle_add(line, l)
+            return p.wait() == 0 and ok
+        bg(work, s.done)
+    def pct(s, p): s.big.set_text(f'{p}%'); s.pb.set_fraction(p / 100); e = time.time() - s.t0; left = e / p * (100 - p) if p > 8 else 0; s.left.set_text((f'About {int(left / 60) + 1} minutes left. ' if left > 20 else 'Nearly ready. ' if p > 8 else '') + 'Keep the charger plugged in.')
+    def mark(s, n):
+        for i, (r, st) in enumerate(s.rows): st.set_text('Done' if i < n else 'Now' if i == n else ''); refill(r, [cls(glyph('check', 13, True) if i < n else Gtk.Label(label='•' if i == n else ''), 'dotn', 'ok' if i < n else 'now' if i == n else 'later')])
+        s.now.set_text(STEPS[n])
+    def savelog(s): f = os.path.expanduser('~/devzos-install.log'); open(f, 'w').write('\n'.join(s.log)); s.say(f'Saved in {f}')
+    def done(s, ok):
+        s.working = False; [c.destroy() for c in s.bar.get_children()]
+        if ok: ic, t, sub, ex = badge('check', '#1f6b46', 40), 'devzOS is installed', 'Remove the USB drive, then restart.', [card(*[row(f"{C.get(w.split()[0], {}).get('Name', w.split()[0])} was not installed", 'Get it later in Devz Corner or Software') for w in s.warn])] if s.warn else []; bs = [button('Keep trying devzOS', s.win.destroy), button('Restart now', lambda: s.win.destroy() if DEMO else spawn('systemctl', 'reboot'), 'go')]
+        else: ic, t, sub, ex = badge('info', '#c0412f', 40), 'devzOS was not installed', 'The work stopped here. You can try again.', [card(cls(box(False, 0, label(s.err or 'The installer stopped', 'mono', wrap=True)), 'rw'))]; bs = [button('Save log', s.savelog, g='download'), button('Try again', lambda: s.show(4), 'go')]
+        for w in (ic, *bs): w.set_halign(Gtk.Align.CENTER)
+        c = s.sc.get_child(); c and c.destroy(); s.sc.add(box(True, 16, ic, Gtk.Label(label=t, name='x'), label(sub, 'dim', xalign=.5), *ex, box(False, 10, *bs, halign=Gtk.Align.CENTER), valign=Gtk.Align.CENTER, margin=60)); cls(s.sc.get_child().get_child().get_children()[1], 'h1'); s.sc.show_all()
+
+def field(t, k, a, secret=False, ph='', ch=None):
+    e = latin(Gtk.Entry(text=P[k], visibility=not secret, placeholder_text=ph, hexpand=True)) if k != 'name' else Gtk.Entry(text=P[k], hexpand=True); e.connect('changed', lambda *_: (P.__setitem__(k, e.get_text()), ch and ch())); b = box(True, 6, label(t, 'dim'), e); b.e = e; return b
+def multi(items, on_, fn, n=2):
+    ws = {}
+    def go(v): fn(v); [on(w, 'on', on_(k)) for k, w in ws.items()]
+    for v, t, sub in items: ws[v] = pick(t, sub, on_(v), lambda v=v: go(v))
+    return grid(list(ws.values()), n)
+def p_lang(s): return 'Welcome', 'Choose the language for devzOS.', [multi(LANGS, lambda v: v == P['lang'], lambda v: P.update(lang=v)), label('Dates, numbers and many programs follow this language. devzOS\'s own apps are in English for now.', 'dim'), box(False, 8, button('Try without installing', s.win.destroy))]
+def p_key(s):
+    def tog(v): P.update(avro=not P['avro']) if v == 'avro' else P.update(kb=v); v != 'avro' and spawn('setxkbmap', v)
+    rows = [cls(box(False, 6, *[cls(Gtk.Label(label=c), 'keycap') for c in r], halign=Gtk.Align.CENTER), 'kbr') for r in ('1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM')]
+    return 'Keyboard', 'You can add more layouts later.', [multi([('us', 'English (US)', 'Main layout'), ('avro', 'বাংলা (Avro Phonetic)', 'Second layout, Super+Space'), ('gb', 'English (UK)', 'Main layout')], lambda v: P['avro'] if v == 'avro' else P['kb'] == v, tog), card(box(True, 7, *rows, margin=16)), label('Type here to test', 'dim'), Gtk.Entry()]
+def p_net(s):
+    b = card(row('Looking for networks...'))
+    def load(scan='no'):
+        def w(): return [re.split(r'(?<!\\):', l, maxsplit=3) for l in out('nmcli', '-t', '-f', 'IN-USE,SIGNAL,SECURITY,SSID', 'device', 'wifi', 'list', '--rescan', scan)[1].split('\n') if l], text('nmcli', '-t', '-f', 'TYPE,STATE', 'device')
+        def d(r):
+            if s.n != 2 or not r: return
+            seen, rs = set(), []
+            for x in sorted(r[0], key=lambda x: (x[0] != '*', -int(x[1] or 0))):
+                n = x[3].replace('\\:', ':') if len(x) > 3 else ''
+                if n and n not in seen: seen.add(n); rs.append(row(n, 'Connected' if x[0] == '*' else 'Strong signal' if int(x[1]) > 60 else 'Weak signal', *([] if x[0] == '*' else [button('Connect', lambda n=n, q=x[2]: join(n, q))]), g='wifi'))
+            refill(b, rs[:7] + [row('Ethernet', 'Connected' if 'ethernet:connected' in r[1] else 'Cable not plugged in', g='cable')])
+        bg(w, d)
+    def join(n, q):
+        v = s.ask(n, [('p', 'Wi-Fi password', True, '')], 'Connect') if q else {}
+        if v is not None and not DEMO: s.say('Connecting...', 30); bg(lambda: out('nmcli', '--ask', 'device', 'wifi', 'connect', n, inp=v.get('p', '') + '\n', t=45), lambda r: (s.say('Connected' if r and not r[0] else 'It did not connect. Check the password.'), load()))
+    load(); GLib.timeout_add(1500, lambda: s.n == 2 and load('yes') and False); return 'Network', 'With internet you can choose your developer tools here. Without it, get them later in Devz Corner.', [b]
+def p_time(s):
+    Z = {}; m = GdkPixbuf.Pixbuf.new_from_file(DATA + '/map.png'); da = Gtk.DrawingArea(); da.set_size_request(760, 317); now = label('', 'h3')
+    for l in open('/usr/share/zoneinfo/tzdata.zi' if False else '/usr/share/zoneinfo/zone.tab', encoding='utf-8'):
+        if l[0] == '#': continue
+        c, z = l.rstrip('\n').split('\t')[1:3]; x = re.match(r'([+-])(\d\d)(\d\d)(?:\d\d)?([+-])(\d{3})(\d\d)', c); Z[z] = ((int(x[2]) + int(x[3]) / 60) * (-1 if x[1] == '-' else 1), (int(x[5]) + int(x[6]) / 60) * (-1 if x[4] == '-' else 1))
+    pos = lambda z: ((Z[z][1] + 180) * 760 / 360, (84.6 - Z[z][0]) * 760 / 360)
+    def draw(w, c):
+        Gdk.cairo_set_source_pixbuf(c, m, 0, 0); c.paint()
+        if P['tz'] in Z: x, y = pos(P['tz']); c.arc(x, y, 13, 0, 7); c.set_source_rgba(.42, .6, 1, .45); c.fill(); c.arc(x, y, 5, 0, 7); c.set_source_rgb(1, 1, 1); c.fill()
+    def tick(): now.set_text(GLib.DateTime.new_now(GLib.TimeZone.new(P['tz'])).format('%H:%M, %-d %B'))
+    def ch(z): P.update(tz=z); da.queue_draw(); tick()
+    def click(w, e): z = min(Z, key=lambda z: (pos(z)[0] - e.x) ** 2 + (pos(z)[1] - e.y) ** 2); ch(z); s.show(3)
+    da.connect('draw', draw); e = Gtk.EventBox(halign=Gtk.Align.CENTER); e.add(da); e.connect('button-press-event', click); reg = P['tz'].split('/')[0]; cs = sorted(z.split('/', 1)[1] for z in Z if z.startswith(reg + '/'))
+    f = lambda t, w: box(True, 6, label(t, 'dim'), w); tick(); c = combo([(x, x.replace('_', ' ')) for x in cs], P['tz'].split('/', 1)[-1], lambda v: ch(reg + '/' + v)); r = combo([(x, x) for x in sorted({z.split('/')[0] for z in Z})], reg, lambda v: (P.update(tz=min(z for z in Z if z.startswith(v + '/'))), s.show(3))); return 'Time zone', 'Click on the map or choose a city.', [card(e), grid([f('Region', r), f('City', c), f('Time now', now)])]
+def p_disk(s):
+    s.dl = disks(); names = [d['name'] for d in s.dl]
+    if not s.dl: return 'Disk', 'Where should devzOS go?', [card(row('No disk was found', 'devzOS needs a disk of 10 GB or more', g='disk'))]
+    if P['disk'] not in names: P['disk'] = names[0]
+    d = next(x for x in s.dl if x['name'] == P['disk']); sz = int(d['size']); ps = [c for c in d.get('children', []) if c['type'] == 'part']; fr = free(d['name']); win = any((c.get('fstype') or '') == 'ntfs' for c in ps); m = P['mode'] if P['mode'] != 'space' or fr > 16e9 else 'erase'; P['mode'] = m
+    da = Gtk.DrawingArea(); da.set_size_request(-1, 40); parts = [('Boot', 512e6, (.36, .42, .54)), ('devzOS', sz - 512e6, (.18, .43, .93))] if m == 'erase' else [((c.get('label') or c.get('fstype') or 'Partition'), int(c['size']), (.36, .42, .54)) for c in ps] + ([('devzOS' if m == 'space' else 'Free', fr, (.18, .43, .93) if m == 'space' else (.2, .24, .33))] if fr > 1e9 else [])
+    def draw(w, c):
+        W = w.get_allocated_width(); x = 0; tot = sum(p[1] for p in parts) or 1; c.select_font_face('Figtree'); c.set_font_size(13)
+        for n, b, col in parts:
+            l = max(W * b / tot * .94, 26); c.set_source_rgb(*col); c.rectangle(x, 0, min(l, W - x) - 2, 40); c.fill(); t = f'{n}, {gb(b)}'; te = c.text_extents(t)
+            if te.width < l - 12: c.set_source_rgb(1, 1, 1); c.move_to(x + (l - te.width) / 2, 25); c.show_text(t)
+            x += l
+    da.connect('draw', draw); top = box(False, 10, glyph('disk', 18), label((d.get('model') or 'Disk').strip())); top.pack_end(combo([(x['name'], f"{gb(int(x['size']))}, {x['name']}") for x in s.dl], P['disk'], lambda v: (P.update(disk=v), s.show(4))), False, False, 0)
+    def ch(v):
+        if v == 'space' and fr <= 16e9: s.say('This disk has no free space. ' + ('In Windows, open Disk Management and shrink C: by 20 GB or more, then start again.' if win else 'Make a partition smaller first.'), 10); return s.show(4)
+        P.update(mode=v); s.show(4)
+    ws = [card(box(True, 12, top, da, margin=16)), picks([('erase', 'Erase disk', 'Removes everything on it', badge('trash', '#c0412f')), ('space', 'Install next to ' + ('Windows' if win else 'what is there'), f'Uses the free {gb(fr)}' if fr > 16e9 else 'Needs 16 GB of free space', badge('layers', '#0f8a83')), ('manual', 'Choose partitions', 'For experts', badge('sliders', '#5b6885'))], m, ch)]
+    if m == 'erase':
+        ph = box(True, 6, no_show_all=not P['encrypt']); p1 = field('Disk password', 'phrase', s, True); s.p2 = getattr(s, 'p2', ''); p2 = latin(Gtk.Entry(visibility=False, text=s.p2)); p2.connect('changed', lambda e: setattr(s, 'p2', e.get_text())); g = grid([p1, box(True, 6, label('Again', 'dim'), p2)], 2); ws.append(card(row('Encrypt the disk', 'Asks for a password at every start. If you forget it, the files are lost.', switch(P['encrypt'], lambda v: (P.update(encrypt=v), s.show(4))))))
+        if P['encrypt']: ws.append(g)
+    elif m == 'manual':
+        al = [(c['name'], f"{c['name']}  {gb(int(c['size']))}  {c.get('fstype') or 'empty'}{'  ' + c['label'] if c.get('label') else ''}") for x in s.dl for c in x.get('children', []) if c['type'] == 'part']; no = [('', 'Not used')]; pc = lambda k: combo(no + al, P[k], lambda v: P.update({k: v}), 330)
+        for k in ('root', 'efi', 'home', 'swap'): P[k] = P[k] if P[k] in [a for a, _ in al] else ''
+        def pc(k):
+            c = Gtk.ComboBoxText(valign=Gtk.Align.CENTER); c.set_size_request(330, -1); [c.append(v or '-', t) for v, t in no + al]; c.set_active_id(P[k] or '-'); c.connect('changed', lambda *_: P.update({k: '' if c.get_active_id() == '-' else c.get_active_id()})); return c
+        ws.append(card(row('System  /', 'Will be formatted', pc('root')), *([row('Boot  /boot/efi', 'Kept as it is', pc('efi'))] if UEFI else []), row('Your files  /home', 'Not needed', pc('home')), row('Format /home too', 'Off keeps the files in it', switch(P['format_home'], lambda v: P.update(format_home=v))), row('Swap', 'Not needed', pc('swap')))); ws.append(box(False, 8, button('Change partitions', lambda: spawn('sudo', '-n', 'gparted') if not DEMO else s.say('Not in the demo'), g='sliders'), button('Read again', lambda: s.show(4), g='refresh')))
+    return 'Disk', 'Where should devzOS go?', ws
+def p_dev(s):
+    PR = profiles(); P.setdefault('prof', []); ap = ('firefox', 'chrome', 'libreoffice', 'vlc'); tot = label('', 'dim'); lst = box(True, 12); srv = box(False, 12, switch(P['servers'], lambda v: P.update(servers=v)), label('Start Apache and MySQL with the computer')); q = [False]
+    def sum_(): t = sum(int(C[i].get('Size', 5)) for i in P['tools']); tot.set_text(f"{len(P['tools'])} chosen, about {f'{t / 1000:.1f} GB' if t > 999 else f'{t} MB'} to download" if P['tools'] else 'Nothing chosen. You can get all of this later in Devz Corner.'); srv.set_visible('devkit' in P['tools'])
+    def tick(i, v):
+        if q[0]: return
+        t = with_needs(C, P['tools'] + [i]) if v else [x for x in P['tools'] if i not in with_needs(C, [x])]; P['tools'] = t; draw()
+    def chk(i):
+        k = Gtk.CheckButton(active=i in P['tools'], valign=Gtk.Align.CENTER); k.connect('toggled', lambda w: tick(i, w.get_active())); h = cls(box(False, 12, badge(C[i]['Glyph'], C[i]['Colour'], 18), box(True, 0, label('Apache, MySQL, PHP' if i == 'devkit' else C[i]['Name'], max_width_chars=17), label(f"{C[i].get('Size', 5)} MB" + (f", wants {C[i]['Ram']} GB memory" if heavy(C, i) else ''), 'dim', max_width_chars=22), valign=Gtk.Align.CENTER)), 'rw'); h.pack_end(k, False, False, 0); e = Gtk.EventBox(); e.add(card(h)); e.connect('button-press-event', lambda *_: k.set_active(not k.get_active())); return e
+    def draw():
+        l = list(dict.fromkeys(with_needs(C, [i for k in P['prof'] for i in PR[k]['on']]) + [i for k in P['prof'] for i in choice(C, PR[k]) + PR[k]['more']])); refill(lst, ([label('Tools', 'h2'), grid([chk(i) for i in l])] if l else []) + [label('Other programs', 'h2'), grid([chk(i) for i in ap if i not in l], 4)]); sum_()
+    def go(k):
+        on_ = k not in P['prof']; P['prof'] = [x for x in PR if (x in P['prof']) != (x == k)]; keep = {i for x in P['prof'] for i in choice(C, PR[x]) + PR[x]['more']} | set(ap)
+        P['tools'] = with_needs(C, P['tools'] + choice(C, PR[k])) if on_ else [i for i in P['tools'] if i in with_needs(C, [x for x in P['tools'] if x in keep])]; draw()
+    draw(); GLib.idle_add(lambda: (sum_(), False)[1]); return 'Dev tools', 'What do you build? Choose one or more, or nothing. It is downloaded now, and only what you tick.', [multi([(k, p['Name'], p['Text']) for k, p in PR.items()], lambda k: k in P['prof'], go, 3), lst, srv, tot]
+def p_acc(s):
+    bar = Gtk.ProgressBar(); sl = label('', 'dim'); s.pw2 = getattr(s, 'pw2', ''); av = cls(Gtk.Label(label=(P['name'] or '?')[0].upper(), halign=Gtk.Align.START), 'avatar')
+    def st(): p = P['password']; k = min(len(p) / 14, .6) + .1 * sum(bool(re.search(r, p)) for r in ('[a-z]', '[A-Z]', r'\d', r'\W')); bar.set_fraction(min(k, 1) if p else 0); sl.set_text('' if not p else 'Weak' if k < .55 else 'Good' if k < .8 else 'Strong'); on(bar, 'green', k >= .8)
+    def nm():
+        av.set_text((P['name'] or '?')[0].upper())
+        if not s.own: s.own = None; ue.e.set_text(re.sub(r'[^a-z0-9]', '', P['name'].split(' ')[0].lower())[:20]); s.own = False
+    def us():
+        if s.own is False: s.own = True
+    s.own = bool(P['user']); ne = field('Your name', 'name', s, ch=nm); ue = field('User name', 'user', s, ch=us); p2 = latin(Gtk.Entry(visibility=False, text=s.pw2)); p2.connect('changed', lambda e: setattr(s, 'pw2', e.get_text())); st()
+    return 'Your account', 'This user looks after the computer.', [av, grid([ne, ue, field('Password', 'password', s, True, ch=st), box(True, 6, label('Password again', 'dim'), p2), field('Computer name', 'host', s), box(True, 10, label('Password strength', 'dim'), bar, sl)], 2), box(False, 12, switch(not P['autologin'], lambda v: P.update(autologin=not v)), label('Ask for the password at login'))]
+def p_look(s):
+    im = lambda n: Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(f'{DATA}/devzos-{n}.png', 220, 124, True)); return 'Look', 'Change it any time in Settings.', [picks([('dark', 'Dark', None, im('dark')), ('light', 'Light', None, im('light')), ('auto', 'Follow the sun', None, im('purple'))], P['theme'], lambda v: P.update(theme=v)), picks([('float', 'Floating taskbar', 'Rounded, with a small gap', badge('dock')), ('full', 'Full-width taskbar', 'Edge to edge', badge('dock', '#5b6885'))], P['bar'], lambda v: P.update(bar=v))]
+def p_rev(s):
+    r = lambda t, v, n: row(t, None, label(v, 'dim', max_width_chars=46), button('Change', lambda: s.show(n), 'flat')); m = {'erase': f"Erase {P['disk']}" + (', encrypted' if P['encrypt'] else ''), 'space': f"Free space of {P['disk']}", 'manual': f"{P['root']} becomes /"}[P['mode']]
+    return 'Review', 'Nothing has changed on your disk yet.', [cls(card(r('Language', next(f'{t} ({u})' for v, t, u in LANGS if v == P['lang']) + (', বাংলা keyboard' if P['avro'] else ''), 0), r('Time zone', P['tz'], 3), r('Disk', m, 4), *([r('Dev tools', ', '.join(C[i]['Name'] for i in P['tools']) or 'None', 5)] if s.net else []), r('Account', f"{P['user']} on {P['host']}", 6), r('Look', f"{ {'dark': 'Dark', 'light': 'Light', 'auto': 'Follows the sun'}[P['theme']] }, {'floating' if P['bar'] == 'float' else 'full-width'} taskbar", 7)), 'slim'), card(row({'erase': f"All files on {P['disk']} will be erased.", 'space': 'What is on the disk now stays.', 'manual': f"All files on {P['root']} will be erased."}[P['mode']], None, g='info'))]
+STEPS = ['Preparing the disk', 'Copying devzOS', 'Setting up the system', 'Creating your account', 'Installing the tools you chose', 'Installing the boot loader']
+def p_run(s):
+    s.big, s.now, s.left = label('0%', 'h1'), label('', 'dim'), label('Keep the charger plugged in.', 'dim'); s.pb = Gtk.ProgressBar(); s.rows = []; rs = []; h = box(False, 0, s.big); h.pack_end(s.now, False, False, 0)
+    for t in STEPS: d, st = box(False, 0), label('', 'dim'); s.rows.append((d, st)); rs.append(row(t, None, st, lead=d))
+    s.tv = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.CHAR); cls(s.tv, 'mono'); sw = Gtk.ScrolledWindow(); sw.set_size_request(-1, 170); sw.add(s.tv); ex = Gtk.Expander(label='Show details'); ex.add(sw); return 'Installing devzOS', '', [s.left, h, s.pb, cls(card(*rs), 'slim'), card(row('Put projects in htdocs', 'Every folder gets its own .test address') if 'devkit' in P['tools'] else row('Your developer tools', 'Open Devz Corner after the first login and choose what you build', g='layers')), ex]
+PAGES = [('Language', p_lang), ('Keyboard', p_key), ('Network', p_net), ('Time zone', p_time), ('Disk', p_disk), ('Dev tools', p_dev), ('Account', p_acc), ('Look', p_look), ('Review', p_rev), ('Install', p_run)]
+def c_disk(s): return 'Choose a disk first' if P['mode'] != 'manual' and not P['disk'] else ('The disk password needs 6 letters or more' if len(P['phrase']) < 6 else 'The two disk passwords are not the same' if P['phrase'] != s.p2 else None) if P['mode'] == 'erase' and P['encrypt'] else ('Choose the partition for the system' if not P['root'] else 'Choose the boot partition (/boot/efi)' if UEFI and not P['efi'] else 'Each partition can be used only once' if len({P[k] for k in ('root', 'efi', 'home', 'swap') if P[k]}) != sum(bool(P[k]) for k in ('root', 'efi', 'home', 'swap')) else None) if P['mode'] == 'manual' else None
+def c_acc(s):
+    if P['user'] in {u.pw_name for u in pwd.getpwall()} and not DEMO: return 'This user name is used by the system'
+    return 'Type your name' if not P['name'].strip() else 'The name has a sign that is not allowed' if re.search(r'[:,"\\]', P['name']) else 'User name: small letters and numbers, first a letter' if not re.fullmatch(r'[a-z][a-z0-9_-]{0,30}', P['user']) else 'The password needs 4 letters or more' if len(P['password']) < 4 else 'The two passwords are not the same' if P['password'] != s.pw2 else 'Computer name: small letters, numbers and -' if not re.fullmatch(r'[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?', P['host']) else None
+CHECK = {4: c_disk, 6: c_acc}
+Inst().run([])

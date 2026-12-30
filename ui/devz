@@ -1,0 +1,14 @@
+#!/bin/sh
+# devz: small command for the devzOS terminal
+V=8.4; kit() { [ -f /etc/devzos/devkit ] || { echo "The web server kit is not installed. Get it in Software."; exit 1; }; }
+a() { pkexec /usr/libexec/devz-admin dev "$@" || exit 1; }
+s() { if [ -e "$2" ]; then printf '\033[32mup\033[0m    %-10s %s\n' "$1" "$3"; else printf '\033[31moff\033[0m   %-10s %s\n' "$1" "$3"; fi; }
+case $1 in
+status) kit; s apache /run/apache2/apache2.pid :80; s mysql /run/mysqld/mysqld.pid :3306; s php-fpm /run/php/php$V-fpm.pid $V;;
+start|stop|restart) kit; for x in apache2 mariadb php$V-fpm; do a server $x "$1"; done; "$0" status;;
+sites) kit; a sync; sed -n 's/^  ServerName \(.*\)/http:\/\/\1/p' /etc/apache2/sites-available/devzos-sites.conf;;
+info) . /etc/os-release; m=$(awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{printf "%.1f of %.0f GB",(t-a)/1048576,t/1048576}' /proc/meminfo); b='\033[1;34m'; n='\033[0m'
+  g='\033[32m'; d='\033[90m'; n='\033[0m'; sv=; [ -e /run/apache2/apache2.pid ] && sv=Apache; [ -e /run/mysqld/mysqld.pid ] && sv="${sv:+$sv, }MySQL"; [ -e /run/php/php$V-fpm.pid ] && sv="${sv:+$sv, }PHP $V"; [ -f /etc/devzos/devkit ] && l="${d}Server${n}  $g${sv:-Stopped}$n" || l="${d}Shell${n}   $(basename "$SHELL")"
+  printf "\n  ${b}██▖${n}            devzOS 1.0, based on Debian %s\n  ${b} ▝██▖${n}          ${d}Kernel${n}  %s\n  ${b}   ▝██▖${n}        ${d}Memory${n}  %s\n  ${b}  ▗██▘${n}         ${d}Uptime${n}  %s\n  ${b}▗██▘${n}  ${b}▄▄▄▄${n}     $l\n\n" "$(cat /etc/debian_version)" "$(uname -r)" "$m" "$(uptime -p | cut -c4-)";;
+*) echo "devz status | start | stop | restart   the local web server"; echo "devz sites                            list your .test sites"; echo "devz info                             about this computer";;
+esac

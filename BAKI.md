@@ -1,0 +1,48 @@
+# Design-er chhobi onujayi ja baki (31 Dec 2026)
+Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
+
+## A. Taskbar ar desktop
+- [ ] 103, 104, 106: calendar-er shathe notification list, Clear all, Do not disturb
+- [ ] 103-106: Start search-e file, setting ar local site khoja
+- [ ] 107: shob window-er chhobi, desktop-er naam deya ar notun desktop jog
+- [ ] 108: desktop right click-e New submenu ar Paste
+- [ ] 109: taskbar-e window preview, "needs you" chinho, recent folder
+- [ ] 110: alada chhoto popup: Wi-Fi list, Bluetooth, volume (output ar app dhore), battery, keyboard, server, USB
+## B. Developer
+- [x] Developer profile 15 ta (Devz Corner > Environments, ar Installer-e internet thakle)
+- [x] 201-207-er Flutter ar Node (nvm)
+- [ ] 201-207: Mailpit, ek shathe koyekta PHP, HTTPS, Laravel installer
+- [ ] 208: VS Code-er devzOS theme
+- [ ] 210-212: phpMyAdmin-er devzOS theme
+## C. App
+- [ ] 305: Software-e app-er chhobi ar "login-e chalu hobe"
+- [ ] 307: Text Editor-er nijer toolbar
+- [ ] 308: screen-er video record
+- [ ] 311: Playlist
+- [ ] 312: ISO Maker (ISO-r shathe)
+- [ ] 313: disk bhore jacche, app atke geche, port byasto, Wi-Fi nije connect - ei dialog gulo
+## D. Settings
+- [ ] 401 Hotspot | 404 mic level, system sound | 405 battery saver-e server thamano
+- [ ] 407 taskbar-er jayga, lukano | 408 Start list/full screen, recent app | 409 app dhore notification, lock screen-e
+- [ ] 412 user-er chhobi, guest, developer access | 413 ditiyo bhasha, currency, spelling | 415 clipboard history
+- [ ] 417 printer queue, option, share | 418 notun version-er khobor | 419 location ityadi
+## E. Boot, login, installer
+- [ ] 504 boot details | 505 Recovery screen
+- [ ] 601 release notes | 602 Probhat | 603 install-er shomoy update | 606 partition table | 607 web folder, MySQL password | 608 chhobi
+- [ ] 703 session bachai, on-screen keyboard, guest | 704 lock screen-e notification | 708 "save hoyni" shotorko | 710 light login
+
+## Shudhu alochona (user bolle banano hobe)
+- [ ] Devzos Connect: phone ar PC, prothom pair Wi-Fi-te, pore internet thaklei
+
+## Ekhono porikkha hoyni
+- [ ] Boro tool puro namiye: Flutter, Android Studio, Android SDK, PyTorch, Rust, .NET, Arduino, Blender, Wireshark
+- [ ] Laptop restart: boot screen, login, keyring-e SSH password save
+- [ ] Software "Get" (password lage, user nije)
+- [ ] Installer: Windows-er pashe, partition bachai, purono BIOS, install kora system asole chalu kora
+- [ ] SSH hosts: key diye login, onno computer-er server
+- [ ] Files-e drag and drop, USB; Photos theke wallpaper ar favourite; web kit remove
+
+## ISO-r age laptop theke shorate hobe
+- [ ] Shob developer package (Apache, MariaDB, PHP, phpMyAdmin, Composer, Git, PostgreSQL, Python tools, Terraform, Bruno) ar /etc/devzos/devkit, firstboot
+- [ ] Home-er tool: ~/.nvm, ~/.venvs, ~/Notebooks, pipx, Godot, ~/.config/devzos/env
+- [ ] Bruno ar HashiCorp-er source file (/etc/apt/sources.list.d, /etc/apt/keyrings)

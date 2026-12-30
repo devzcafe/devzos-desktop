@@ -1,0 +1,9 @@
+[Unit]
+Description=Finish the devzOS web server kit
+ConditionPathExists=/etc/devzos/firstboot
+After=mariadb.service apache2.service local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/devz-admin firstboot
+[Install]
+WantedBy=multi-user.target

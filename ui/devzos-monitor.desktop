@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=System monitor
+Comment=CPU, memory and running programs
+Exec=devz-monitor
+Icon=devzos-monitor
+Categories=System;
+Keywords=task;manager;process;cpu;ram;kill;
+StartupWMClass=devzos-monitor

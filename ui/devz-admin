@@ -1,0 +1,112 @@
+#!/bin/sh
+# The only things Settings, Devz Corner and Software may do as administrator. Started by pkexec, which asks for the password.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive; umask 022
+die(){ echo "$*" >&2; exit 2; }
+[ "$(id -u)" = 0 ] || die "Needs administrator rights"
+[ "$1" = firstboot ] && SUDO_UID=$(id -u "$(cat /etc/devzos/firstboot)") # set by the installer
+ME=$(getent passwd "${PKEXEC_UID:-${SUDO_UID:-0}}" | cut -d: -f1)
+onoff(){ case $1 in on|off) ;; *) die "on or off";; esac; }
+apt_(){ apt-get -y -o Dpkg::Use-Pty=0 -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=60 "$@"; }
+CAT=/usr/share/devzos/software.conf; V=8.4; HOME_=$(getent passwd "$ME" | cut -d: -f6); W=$HOME_/htdocs
+cat_(){ awk -v s="[$1]" -v k="$2=" '$0==s{f=1;next} /^\[/{f=0} f&&index($0,k)==1{print substr($0,length(k)+1);exit}' $CAT; }
+ports(){ printf '# Written by devzOS. 127.0.0.1 = only this computer\nListen %s80\n<IfModule ssl_module>\nListen %s443\n</IfModule>\n' "$1" "$1" > /etc/apache2/ports.conf; }
+key(){ mkdir -p /etc/apt/keyrings; python3 -I -c 'import sys,urllib.request; sys.stdout.buffer.write(urllib.request.urlopen(sys.argv[1],timeout=40).read())' "$1" > "$2.new" && grep -q 'BEGIN PGP PUBLIC KEY' "$2.new" && mv "$2.new" "$2" && chmod 644 "$2" || { rm -f "$2.new"; die "Could not get the key of this source. Is the internet on?"; }; }
+repo(){ case $1 in
+  vscode) key https://packages.microsoft.com/keys/microsoft.asc /etc/apt/keyrings/microsoft.asc; printf 'Types: deb\nURIs: https://packages.microsoft.com/repos/code\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/microsoft.asc\n' > /etc/apt/sources.list.d/vscode.sources;;
+  chrome) key https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google.asc; printf 'Types: deb\nURIs: https://dl.google.com/linux/chrome-stable/deb/\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/google.asc\n' > /etc/apt/sources.list.d/google-chrome.sources;;
+  bruno) install -Dm644 /usr/share/devzos/keys/bruno.asc /etc/apt/keyrings/bruno.asc; printf 'Types: deb\nURIs: https://debian.usebruno.com/\nSuites: bruno\nComponents: stable\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/bruno.asc\n' > /etc/apt/sources.list.d/bruno.sources;;
+  hashicorp) key https://apt.releases.hashicorp.com/gpg /etc/apt/keyrings/hashicorp.asc; printf 'Types: deb\nURIs: https://apt.releases.hashicorp.com\nSuites: trixie\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/hashicorp.asc\n' > /etc/apt/sources.list.d/hashicorp.sources;;
+  dotnet) key https://packages.microsoft.com/keys/microsoft-2025.asc /etc/apt/keyrings/microsoft-2025.asc; printf 'Types: deb\nURIs: https://packages.microsoft.com/debian/13/prod\nSuites: trixie\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/microsoft-2025.asc\n' > /etc/apt/sources.list.d/microsoft-prod.sources;;
+  esac; }
+sites(){ # one .test address for each folder in ~/htdocs; only the names are taken from there
+  c=/etc/apache2/sites-available/devzos-sites.conf; { echo '# Written by devzOS Devz Corner'; find "$W" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -Ex '[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?' | sort | while read -r n; do [ "$1" = names ] && continue; d=$W/$n; [ -d "$d/public" ] && d=$d/public
+    printf '<VirtualHost *:80>\n  ServerName %s.test\n  DocumentRoot "%s"\n</VirtualHost>\n' "$n" "$d"; done; } > $c.new && mv $c.new $c
+  sed -i '/# devzOS sites/d' /etc/hosts; sed -n 's/^  ServerName \(.*\)/127.0.0.1\t\1\t# devzOS sites/p' $c >> /etc/hosts; systemctl -q is-active apache2 && systemctl reload apache2; true; }
+pg_on(){ [ -n "$ME" ] && [ "$ME" != root ] || die "No user"; systemctl start postgresql; i=0; until runuser -u postgres -- psql -qAtc 'select 1' >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 30 ] || die "PostgreSQL does not answer"; sleep .5; done
+  runuser -u postgres -- psql -qAtc "select rolname from pg_roles" | grep -qxF -- "$ME" || runuser -u postgres -- createuser -s -- "$ME"; runuser -u postgres -- psql -qAtc "select datname from pg_database" | grep -qxF -- "$ME" || runuser -u postgres -- createdb -O "$ME" -- "$ME"; }
+devkit_on(){ [ -n "$ME" ] && [ "$ME" != root ] || die "No user"
+  [ -d "$W" ] || install -d -o "$ME" -g "$ME" "$W"; chmod o+x "$HOME_"
+  h=127.0.0.1:; w=0; [ ! -f /etc/devzos/firewall ] || read -r _ w _ < /etc/devzos/firewall; [ "$w" = 1 ] && h=; ports "$h"
+  a2enmod -q proxy_fcgi setenvif rewrite headers expires >/dev/null; a2dissite -q 000-default >/dev/null 2>&1; a2enconf -q php$V-fpm >/dev/null
+  cat > /etc/apache2/sites-available/000-devzos.conf <<X
+ServerName localhost
+<Directory "$W">
+  Options Indexes FollowSymLinks
+  AllowOverride All
+  Require all granted
+</Directory>
+<Directory /usr/share/devzos/localhost>
+  Require local
+</Directory>
+<VirtualHost *:80>
+  ServerName localhost
+  DocumentRoot /usr/share/devzos/localhost
+  Alias /htdocs "$W"
+</VirtualHost>
+X
+  a2ensite -q 000-devzos >/dev/null; sites; a2ensite -q devzos-sites >/dev/null
+  f=/etc/php/$V/fpm/pool.d/www.conf; [ -f $f ] && sed -i "s/^user = .*/user = $ME/; s/^group = .*/group = $ME/; s/^pm = .*/pm = ondemand/; s/^pm.max_children = .*/pm.max_children = 8/" $f # PHP works as you, and sleeps when unused
+  printf '[mysqld]\ninnodb_buffer_pool_size=64M\nperformance_schema=OFF\nmax_connections=40\n' > /etc/mysql/mariadb.conf.d/90-devzos.cnf
+  systemctl restart mariadb php$V-fpm apache2 || die "A server did not start"
+  pf=$HOME_/.config/devzos/db-password; if [ ! -s "$pf" ]; then install -d -o "$ME" -g "$ME" "$HOME_/.config/devzos"; p=$(tr -dc a-zA-Z0-9 < /dev/urandom | head -c 16); (umask 077; echo "$p" > "$pf"); chown "$ME:$ME" "$pf"; else p=$(tr -dc a-zA-Z0-9 < "$pf"); fi
+  printf "CREATE USER IF NOT EXISTS '%s'@'localhost'; ALTER USER '%s'@'localhost' IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('%s'); GRANT ALL ON *.* TO '%s'@'localhost' WITH GRANT OPTION;\n" "$ME" "$ME" "$p" "$ME" | mariadb || die "The database user could not be made"
+  mkdir -p /etc/devzos; echo "$ME" > /etc/devzos/devkit; install -m644 /usr/share/devzos/devzos-devcenter.desktop /usr/share/applications/; update-desktop-database -q; }
+v=$1; [ $# -gt 0 ] && shift
+case $v in
+firewall) # on|off web mysql ssh   (1 = let in from the network)
+  onoff "$1"; for x in "$2" "$3" "$4"; do case $x in 0|1) ;; *) die "0 or 1";; esac; done
+  { echo '#!/usr/sbin/nft -f'; echo '# Written by devzOS Settings'; echo 'flush ruleset'; echo 'table inet devzos { chain input { type filter hook input priority 0; policy drop;'
+    echo 'ct state established,related accept; ct state invalid drop; iif lo accept; meta l4proto { icmp, ipv6-icmp } accept; udp dport { 68, 546, 5353 } accept;'
+    [ "$2" = 1 ] && echo 'tcp dport { 80, 443 } accept;'; [ "$3" = 1 ] && echo 'tcp dport 3306 accept;'; [ "$4" = 1 ] && echo 'tcp dport 22 accept;'; echo '}'; echo '}'; } > /etc/nftables.conf.new
+  nft -c -f /etc/nftables.conf.new || { rm -f /etc/nftables.conf.new; die "The firewall rules were not accepted"; }
+  mv /etc/nftables.conf.new /etc/nftables.conf; mkdir -p /etc/devzos; echo "$1 $2 $3 $4" > /etc/devzos/firewall
+  if [ -f /etc/apache2/ports.conf ]; then h=127.0.0.1:; [ "$2" = 1 ] && h=; ports "$h"; systemctl try-restart apache2; fi
+  if [ "$1" = on ]; then systemctl enable -q nftables && systemctl restart nftables; else systemctl disable -q --now nftables; nft delete table inet devzos 2>/dev/null; true; fi;;
+lid) case $1 in suspend|lock|ignore|poweroff) ;; *) die "Unknown choice";; esac
+  mkdir -p /etc/systemd/logind.conf.d; printf '[Login]\nHandleLidSwitch=%s\n' "$1" > /etc/systemd/logind.conf.d/60-devzos-lid.conf; systemctl kill -s HUP systemd-logind;;
+power) c=/sys/devices/system/cpu; max=$(cat $c/cpu0/cpufreq/cpuinfo_max_freq) || die "This computer has no power modes"; g=schedutil; grep -qw schedutil $c/cpu0/cpufreq/scaling_available_governors || g=powersave
+  case $1 in saver) max=$((max*55/100));; balanced) ;; fast) g=performance;; *) die "Unknown mode";; esac
+  printf 'w- %s/cpu*/cpufreq/scaling_governor - - - - %s\nw- %s/cpu*/cpufreq/scaling_max_freq - - - - %s\n' $c $g $c $max > /etc/tmpfiles.d/devzos-power.conf
+  mkdir -p /etc/devzos; echo "$1" > /etc/devzos/power; systemd-tmpfiles --create /etc/tmpfiles.d/devzos-power.conf;;
+autologin) onoff "$1"; f=/etc/lightdm/lightdm.conf.d/60-devzos-autologin.conf; if [ "$1" = on ]; then [ -n "$ME" ] && [ "$ME" != root ] || die "No user"; printf '[Seat:*]\nautologin-user=%s\n' "$ME" > $f; else rm -f $f; fi;;
+hostname) echo "$1" | grep -Eqx '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?' || die "Use small letters, numbers and -"; o=$(hostname); hostnamectl set-hostname "$1" && { sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$1/" /etc/hosts; grep -q '^127\.0\.1\.1' /etc/hosts || printf '127.0.1.1\t%s\n' "$1" >> /etc/hosts; };;
+locale) for l in "$1" "$2"; do case $l in en_US|en_GB|bn_BD) ;; *) die "Unknown language";; esac; sed -i "s/^# *\($l\(.UTF-8\)\? UTF-8\)/\1/" /etc/locale.gen; done; locale-gen >/dev/null || die "Could not make the language"
+  s(){ [ "$1" = bn_BD ] && echo bn_BD || echo "$1.UTF-8"; }; a=$(s "$1"); b=$(s "$2"); update-locale LANG=$a LC_TIME=$b LC_NUMERIC=$b LC_MONETARY=$b LC_PAPER=$b;;
+service) case $1 in ssh|bluetooth|cups|apache2|mariadb|redis-server|postgresql|docker|memcached|php[0-9].[0-9]-fpm) ;; *) die "Not allowed";; esac
+  case $2 in on) systemctl enable -q --now "$1";; off) systemctl disable -q --now "$1"; case $1 in cups) systemctl stop cups.socket cups.path 2>/dev/null; true;; esac;; start|stop|restart|reload) systemctl "$2" "$1";; *) die "Unknown action";; esac;;
+refresh) apt-get -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=60 update;;
+upgrade) apt_ dist-upgrade;;
+autoupdate) onoff "$1"; n=0; [ "$1" = on ] && n=1; printf 'APT::Periodic::Update-Package-Lists "%s";\nAPT::Periodic::Unattended-Upgrade "%s";\n' $n $n > /etc/apt/apt.conf.d/20auto-upgrades;;
+clean) case $1 in apt) apt-get clean;; logs) journalctl -q --vacuum-time=7d; find /var/log -type f \( -name '*.gz' -o -name '*.old' -o -regex '.*\.[0-9]+' \) -delete;; *) die "Unknown";; esac;;
+printing) apt_ --no-install-recommends install cups cups-client cups-filters printer-driver-all system-config-printer avahi-daemon && usermod -aG lpadmin "$ME";;
+firstboot) if [ -f /etc/devzos/devkit ]; then devkit_on || exit 1; fi; if command -v psql >/dev/null; then pg_on || exit 1; fi; rm -f /etc/devzos/firstboot;;
+adduser) echo "$1" | grep -Eqx '[a-z][a-z0-9_-]{0,30}' || die "Use small letters and numbers for the user name"; case $2 in *[:,\"\\]*) die "The name has a sign that is not allowed";; esac; getent passwd "$1" >/dev/null && die "This user already exists"; case $3 in user|admin) ;; *) die "Unknown kind";; esac
+  IFS= read -r p; [ -n "$p" ] || die "The password is empty"; useradd -m -s /bin/bash -c "$2" -G audio,video,plugdev,netdev "$1" && printf '%s:%s\n' "$1" "$p" | chpasswd || die "Could not add the user"; [ "$3" = admin ] && usermod -aG sudo "$1"; printf %s "$p" | /usr/libexec/devz-mkkeyring "$1"; true;;
+pkg) # install|remove programs from the list in software.conf
+  what=$1; shift; [ $# -gt 0 ] || die "Not in the list"; all=; rec=; new=; ids=" $* "
+  for i in "$@"; do echo "$i" | grep -Eqx '[a-z0-9]+' && [ -n "$(cat_ "$i" Name)" ] || die "Not in the list"; p=$(cat_ "$i" Pkgs)
+    case $what in install) case " $(cat_ "$i" Needs) " in *" devkit "*) [ -f /etc/devzos/devkit ] || case $ids in *" devkit "*) ;; *) die "Install the web server kit first";; esac;; esac
+        r=$(cat_ "$i" Repo); [ -z "$r" ] || { repo "$r"; new=1; }
+        case $i in phpmyadmin) echo 'phpmyadmin phpmyadmin/reconfigure-webserver multiselect apache2
+phpmyadmin phpmyadmin/dbconfig-install boolean false' | debconf-set-selections;; wireshark) echo 'wireshark-common wireshark-common/install-setuid boolean true' | debconf-set-selections;; esac
+        case $i in vlc|gimp|libreoffice|code|chrome) rec="$rec $p";; *) all="$all $p";; esac;;
+      remove) [ "$(cat_ "$i" User)" != yes ] || die "This one is in the home folder"; all="$all $p";; *) die "install or remove";; esac; done
+  if [ $what = remove ]; then apt_ -o APT::Status-Fd=1 remove $all || die "It could not be removed"; case $ids in *" devkit "*) rm -f /etc/devzos/devkit;; esac; exit 0; fi
+  [ -n "$new" ] || [ -n "$(find /var/lib/apt/lists -name '*InRelease' -mmin -1440 2>/dev/null | head -1)" ] || new=1
+  if [ -n "$new" ]; then apt-get -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=60 update || die "The list of programs could not be read. Is the internet on?"; fi
+  [ -z "$all" ] || apt_ --no-install-recommends -o APT::Status-Fd=1 install $all || die "It could not be installed. Check the internet and try again"
+  [ -z "$rec" ] || apt_ -o APT::Status-Fd=1 install $rec || die "It could not be installed. Check the internet and try again"
+  for i in "$@"; do case $i in docker) g=docker;; arduino|platformio) g=dialout;; androidstudio) g=kvm;; wireshark) g=wireshark;; *) g=;; esac; [ -z "$g" ] || { getent group $g >/dev/null || groupadd -r $g; usermod -aG $g "$ME"; }
+    if [ "$DEVZ_SETUP" = 1 ]; then case $i in devkit|postgresql) mkdir -p /etc/devzos; echo "$ME" > /etc/devzos/firstboot; [ $i = postgresql ] || echo "$ME" > /etc/devzos/devkit; systemctl enable -q devzos-firstboot;; esac # installer: the servers cannot run yet
+    else case $i in devkit) devkit_on;; postgresql) pg_on;; phpmyadmin) systemctl reload apache2;; esac; fi; done; true;;
+dev) # daily work in Devz Corner: no password, so only harmless things on the local servers
+  case "$1 $2" in "server redis-server"|"server postgresql") ;; *) [ "$(cat /etc/devzos/devkit 2>/dev/null)" = "$ME" ] || die "The web server kit is not set up for this user";; esac; a=$1; shift
+  case $a in sync) sites;;
+  server) case $1 in apache2|mariadb|php$V-fpm|redis-server|postgresql) ;; *) die "Not allowed";; esac; case $2 in start|stop|restart) systemctl "$2" "$1";; *) die "Not allowed";; esac;;
+  boot) case $1 in on) c=enable;; off) c=disable;; *) die "on or off";; esac; systemctl -q $c apache2 mariadb php$V-fpm;;
+  log) case $1 in access) f=/var/log/apache2/access.log;; error) f=/var/log/apache2/error.log;; other) f=/var/log/apache2/other_vhosts_access.log;; php) f=/var/log/php$V-fpm.log;; mysql) exec journalctl -u mariadb -n 200 --no-pager -o short-iso;; *) die "No such log";; esac; [ ! -f $f ] || tail -n 300 $f;;
+  ext) echo "$1" | grep -Eqx '[a-z0-9_]{2,20}' && [ -f "/etc/php/$V/mods-available/$1.ini" ] || die "No such extension"; case $2 in on) phpenmod -v $V "$1";; off) phpdismod -v $V "$1";; *) die "on or off";; esac; systemctl restart php$V-fpm;;
+  limits) for x in "$1" "$2" "$3"; do echo "$x" | grep -Eqx '[0-9]{1,4}' || die "Numbers only"; done; printf 'memory_limit=%sM\nupload_max_filesize=%sM\npost_max_size=%sM\nmax_execution_time=%s\ndisplay_errors=On\n' "$1" "$2" "$2" "$3" > /etc/php/$V/fpm/conf.d/99-devzos.ini; systemctl restart php$V-fpm;;
+  *) die "Unknown request";; esac;;
+*) die "Unknown request";;
+esac

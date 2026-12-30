@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+GenericName=Command line
+Comment=Type commands
+Keywords=ssh;sftp;server;hosts;remote;shell;bash;console;command;prompt;
+Exec=devz-terminal
+Icon=devzos-terminal
+Categories=System;TerminalEmulator;
+StartupWMClass=devzos-terminal
+Actions=new;
+[Desktop Action new]
+Name=New window
+Exec=devz-terminal

@@ -1,0 +1,68 @@
+#!/usr/bin/python3 -I
+# devzOS Media: songs and videos in your folders. mpv does the playing.
+import sys, json, socket, tempfile, time
+from devzui import *
+try: import mutagen
+except ImportError: mutagen = None
+D = GLib.get_user_special_dir; HOME = os.path.expanduser('~'); M = D(GLib.UserDirectory.DIRECTORY_MUSIC) or HOME + '/Music'; V = D(GLib.UserDirectory.DIRECTORY_VIDEOS) or HOME + '/Videos'; DL = D(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or HOME + '/Downloads'
+AU, VI = ('.mp3', '.ogg', '.opus', '.flac', '.m4a', '.wav', '.aac', '.wma'), ('.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.3gp')
+tm = lambda s: f'{int(s) // 3600}:{int(s) // 60 % 60:02d}:{int(s) % 60:02d}' if s >= 3600 else f'{int(s) // 60}:{int(s) % 60:02d}'
+def find(ds, ext): return sorted({os.path.join(r, f) for d in ds for r, _, fs in os.walk(d) for f in fs if f.lower().endswith(ext) and f[0] != '.'}, key=lambda f: os.path.basename(f).lower())
+def info(f):
+    t = [os.path.splitext(os.path.basename(f))[0], os.path.basename(os.path.dirname(f)), 0]
+    if mutagen:
+        try: m = mutagen.File(f, easy=True); t = [(m.get('title') or [t[0]])[0], (m.get('album') or [t[1]])[0], m.info.length]
+        except Exception: pass
+    return t
+class Mpv:
+    p = s = None; buf = b''
+    def start(s_):
+        if s_.p and s_.p.poll() is None: return
+        s_.path = f'{GLib.get_user_runtime_dir()}/devzos-media-{os.getpid()}'; s_.p = subprocess.Popen(['mpv', '--idle', '--no-video', '--no-terminal', '--volume-max=100', '--input-ipc-server=' + s_.path]); s_.s = None
+        for _ in range(60):
+            try: s_.s = socket.socket(socket.AF_UNIX); s_.s.connect(s_.path); s_.s.settimeout(.4); s_.f = s_.s.makefile('rb'); break
+            except OSError: time.sleep(.05)
+    def cmd(s_, *a):
+        try:
+            s_.start(); s_.s.send(json.dumps({'command': a, 'request_id': 7}).encode() + b'\n')
+            while True:
+                r = json.loads(s_.f.readline())
+                if r.get('request_id') == 7: return r.get('data')
+        except (OSError, ValueError, AttributeError): return None
+    def stop(s_): s_.p and s_.p.terminate()
+mpv = Mpv(); Q = {'l': [], 'i': -1}
+class Media(App):
+    def build(s):
+        super().build(); h = s.win.get_child(); s.win.remove(h); s.t, s.st = label('Nothing is playing', max_width_chars=22), label('Choose a song', 'dim'); s.t.set_size_request(170, -1); s.pb = button('', s.pp, 'go', 'round', g='play'); s.sk = slider(0, s.seek, 0, 1000, 300); s.sk.set_hexpand(True); s.q = False
+        s.vol = slider(80, lambda v: later('vol', lambda: mpv.cmd('set_property', 'volume', v), 80), w=110); s.bar = cls(box(False, 14, badge('music', '#a8456b', 24), box(True, 0, s.t, s.st, valign=Gtk.Align.CENTER), button('', lambda: s.go(-1), 'flat', g='prev'), s.pb, button('', lambda: s.go(1), 'flat', g='next')), 'player'); s.bar.pack_start(s.sk, True, True, 8); s.bar.pack_start(glyph('volume', 18), False, False, 0); s.bar.pack_start(s.vol, False, False, 0)
+        v = box(True, 0); v.pack_start(h, True, True, 0); v.pack_start(s.bar, False, False, 0); s.win.add(v); s.win.show_all(); s.win.connect('destroy', lambda *_: mpv.stop()); GLib.timeout_add(1000, s.tick)
+    def icon(s, g): b = s.pb.get_child(); [c.destroy() for c in b.get_children()]; b.add(glyph(g, 20, True)); b.show_all()
+    def play(s, l, i): Q.update(l=l, i=i); n = info(l[i]); s.t.set_text(n[0]); s.st.set_text('0:00'); s.len = 0; mpv.cmd('loadfile', l[i]); mpv.cmd('set_property', 'volume', s.vol.get_value()); mpv.cmd('set_property', 'pause', False); s.icon('pause'); s.on = time.time(); s.mark and s.mark()
+    mark = None; on = 0; len = 0
+    def pp(s):
+        if Q['i'] < 0: return
+        p = not mpv.cmd('get_property', 'pause'); mpv.cmd('set_property', 'pause', p); s.icon('play' if p else 'pause')
+    def go(s, d): 0 <= Q['i'] + d < len(Q['l']) and s.play(Q['l'], Q['i'] + d)
+    def seek(s, v):
+        if not s.q and s.len: later('seek', lambda: mpv.cmd('seek', v * s.len / 1000, 'absolute'), 120)
+    def tick(s):
+        if Q['i'] < 0 or 'seek' in _wait: return True
+        p, d = mpv.cmd('get_property', 'time-pos'), mpv.cmd('get_property', 'duration')
+        if p is not None and d: s.len = d; s.q = True; s.sk.set_value(1000 * p / d); s.q = False; s.st.set_text(f'{tm(p)} of {tm(d)}')
+        elif time.time() - s.on > 3 and mpv.cmd('get_property', 'idle-active'):
+            if Q['i'] + 1 < len(Q['l']): s.go(1)
+            else: s.icon('play'); Q['i'] = -1; s.st.set_text('Finished'); s.mark and s.mark()
+        return True
+from devzui import _wait
+def songs(a):
+    fs = find([M, DL], AU); hold = box(True, 0, card(row('Looking for songs...' if fs else 'No songs yet', None if fs else 'Put songs in your Music folder', *([] if fs else [button('Open Music', lambda: desktop_open(M))]))))
+    def done(r):
+        if not r or not a.live('songs'): return
+        bs = []
+        for i, (t, al, n) in enumerate(r):
+            h = box(False, 12, glyph('music', 17)); h.pack_start(label(t), True, True, 0); x = label(al, 'dim'); x.set_size_request(230, -1); y = label(tm(n) if n else '', 'dim'); y.set_size_request(60, -1); h.pack_start(x, False, False, 0); h.pack_start(y, False, False, 0); b = cls(Gtk.Button(), 'rowbtn'); b.add(h); b.connect('clicked', lambda _, i=i: a.play(fs, i)); bs.append(b)
+        c = card(*bs); c.set_property('margin', 0); h = box(False, 12, margin_start=39, margin_end=10, margin_top=8); h.pack_start(label('Title', 'th'), True, True, 0); x = label('Album', 'th'); x.set_size_request(230, -1); y = label('Length', 'th'); y.set_size_request(60, -1); h.pack_start(x, False, False, 0); h.pack_start(y, False, False, 0); c.pack_start(h, False, False, 4); c.reorder_child(h, 0); refill(hold, [c]); a.mark = lambda: [on(b, 'on', Q['l'] == fs and Q['i'] == i) for i, b in enumerate(bs)]; a.leave.append(lambda: setattr(a, 'mark', None)); a.mark()
+    fs and bg(lambda: [info(f) for f in fs], done); return [hold]
+def videos(a):
+    fs = find([V, DL], VI); return [card(*[row(os.path.splitext(os.path.basename(f))[0], f"{os.path.relpath(os.path.dirname(f), HOME)}, {os.path.getsize(f) / 1e6:.0f} MB", button('Play', lambda f=f: spawn('mpv', '--force-window=yes', '--', f), g='play'), g='film') for f in fs]) if fs else card(row('No videos yet', 'Put videos in your Videos folder', button('Open Videos', lambda: desktop_open(V))))]
+Media('devzos-media', 'Media', [('songs', 'Songs', 'music', songs), ('videos', 'Videos', 'film', videos)], (980, 640)).run(sys.argv)

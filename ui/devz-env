@@ -1,0 +1,108 @@
+#!/usr/bin/python3 -I
+# Developer tools that live in the home folder: installed as the user, never as root, from the makers' own addresses with their checksums.
+#   devz-env install|remove NAME      prints "PCT 0.42 words" while it works; the last line says what went wrong
+import sys, os, re, json, glob, shutil, hashlib, subprocess, zipfile, urllib.request
+H = os.path.expanduser('~'); CA = H + '/.cache/devzos/env'; MARK = H + '/.config/devzos/env'; APPS = H + '/.local/share/applications'; BIN = H + '/.local/bin'
+os.environ['PATH'] = f'{BIN}:/usr/bin:/bin:/usr/sbin:/sbin'; os.environ['HOME'] = H
+say = lambda f, w: print(f'PCT {f:.3f} {w}', flush=True)
+class Stop(Exception): pass
+def run(*a, words=None, at=.5, env=None):
+    if words: say(at, words)
+    p = subprocess.run(a, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env={**os.environ, **(env or {})}); print(p.stdout[-3000:], flush=True)
+    if p.returncode: raise Stop((p.stdout.strip().split('\n') or [''])[-1][:200] or f'{a[0]} stopped')
+    return p.stdout.strip()
+def req(u, h={}):
+    if not u.startswith('https://'): raise Stop('Not a safe address')
+    return urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'devzOS', **h}), timeout=40)
+page = lambda u: req(u).read().decode('utf-8', 'replace')
+def newest(repo):
+    t = req(f'https://github.com/{repo}/releases/latest').geturl().rsplit('/', 1)[1]
+    if not re.fullmatch(r'v?\d[\w.-]*', t): raise Stop('The newest version could not be found')
+    return t
+def get(u, algo, want, a=0, b=.8):
+    "download into the cache, go on where an earlier try stopped, and compare the checksum"
+    os.makedirs(CA, exist_ok=True); f = f'{CA}/{want[:16]}-{os.path.basename(u)}'; n = os.path.getsize(f) if os.path.exists(f) else 0
+    try: r = req(u, {'Range': f'bytes={n}-'} if n else {})
+    except urllib.error.HTTPError as e:
+        if e.code != 416: raise
+        r = None # it is all there
+    if r:
+        if r.status != 206: n = 0
+        tot = n + int(r.headers.get('Content-Length') or 0); need = shutil.disk_usage(CA).free
+        if tot - n > need - 2e9: raise Stop('There is not enough room on the disk')
+        last = -1
+        with open(f, 'ab' if n else 'wb') as o:
+            while c := r.read(1 << 18):
+                o.write(c); n += len(c); p = int(200 * n / tot) if tot else 0
+                if p != last: last = p; say(a + (b - a) * p / 200, f'Downloading, {n / 1e6:.0f} of {tot / 1e6:.0f} MB')
+        if tot and n < tot: raise Stop('The connection was lost. Try again, it goes on from here.')
+    say(b, 'Checking the file'); h = hashlib.new(algo)
+    with open(f, 'rb') as i:
+        while c := i.read(1 << 20): h.update(c)
+    if h.hexdigest() != want.lower(): os.remove(f); raise Stop('The file was damaged on the way and is deleted. Try again.')
+    return f
+def fresh(d):
+    if os.path.lexists(d): raise Stop(f'{d.replace(H, "~")} is already there. Move it away first.')
+def desktop(name, title, cmd, icon, extra=''):
+    os.makedirs(APPS, exist_ok=True); open(f'{APPS}/{name}.desktop', 'w').write(f'[Desktop Entry]\nType=Application\nName={title}\nExec={cmd}\nIcon={icon}\nCategories=Development;\n{extra}')
+def nvm(cmd): return ('bash', '-c', '. ~/.nvm/nvm.sh --no-use && ' + cmd)
+VENV = H + '/.venvs/ai'
+def nodejs():
+    if not os.path.exists(H + '/.nvm/nvm.sh'): fresh(H + '/.nvm'); t = newest('nvm-sh/nvm'); run('git', 'clone', '-q', '-c', 'advice.detachedHead=false', '--depth', '1', '--branch', t, 'https://github.com/nvm-sh/nvm.git', H + '/.nvm', words='Getting nvm', at=.1)
+    run(*nvm('nvm install --lts --no-progress && nvm alias default "$(nvm version "lts/*")"'), words='Getting Node.js', at=.3)
+def pnpm(): run(*nvm('nvm use default >/dev/null && npm install -g --no-fund --no-audit pnpm'), words='Installing')
+def uv(): run('pipx', 'install', 'uv', words='Installing')
+def platformio(): run('pipx', 'install', 'platformio', words='Installing')
+def jupyter():
+    if not os.path.exists(VENV + '/bin/python'): run(BIN + '/uv', 'venv', '--python', '/usr/bin/python3', VENV, words='Making the environment', at=.1)
+    run(BIN + '/uv', 'pip', 'install', '--python', VENV + '/bin/python', 'jupyterlab', 'numpy', 'pandas', 'matplotlib', 'ipykernel', words='Getting JupyterLab', at=.2); os.makedirs(H + '/Notebooks', exist_ok=True)
+    desktop('devzos-jupyter', 'JupyterLab', f'devz-terminal --title=JupyterLab "--command={VENV}/bin/jupyter lab --notebook-dir={H}/Notebooks"', 'devzos-devcenter')
+def pytorch(): run(BIN + '/uv', 'pip', 'install', '--python', VENV + '/bin/python', 'torch', 'torchvision', *([] if os.path.exists('/proc/driver/nvidia/version') else ['--index-url', 'https://download.pytorch.org/whl/cpu']), words='Getting PyTorch', at=.1)
+def rust(): run('rustup', 'toolchain', 'install', 'stable', '--profile', 'minimal', '-c', 'clippy,rustfmt,rust-analyzer,rust-src', '--no-self-update', words='Getting Rust', at=.2); run('rustup', 'default', 'stable')
+def flutter():
+    fresh(H + '/flutter'); j = json.loads(page('https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json')); r = next(x for x in j['releases'] if x['hash'] == j['current_release']['stable'] and x['channel'] == 'stable')
+    f = get('https://storage.googleapis.com/flutter_infra_release/releases/' + r['archive'], 'sha256', r['sha256']); unpack(f, H + '/flutter', 'flutter')
+def unpack(f, to, top):
+    "tar with one folder in it -> to"
+    t = to + '.new'; shutil.rmtree(t, ignore_errors=True); os.makedirs(t)
+    try: run('tar', '-xf', f, '-C', t, '--no-same-owner', words='Unpacking', at=.85); os.rename(f'{t}/{top}', to)
+    finally: shutil.rmtree(t, ignore_errors=True)
+    os.remove(f)
+def androidstudio():
+    fresh(H + '/android-studio'); p = page('https://developer.android.com/studio'); m = re.search(r'https://[^"\s]*/(android-studio-[\w.-]*linux\.tar\.gz)', p); q = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', p)); k = m and re.search(re.escape(m[1]) + r' [\d.]+ GB ([0-9a-f]{64})', q)
+    if not k: raise Stop('The page of Android Studio has changed. Get it from developer.android.com/studio')
+    if not re.match(r'https://([\w-]+\.)*(google\.com|gvt1\.com|android\.com)/', m[0]): raise Stop('Not an address of Google')
+    unpack(get(m[0], 'sha256', k[1]), H + '/android-studio', 'android-studio'); desktop('devzos-android-studio', 'Android Studio', f'{H}/android-studio/bin/studio', f'{H}/android-studio/bin/studio.svg', 'StartupWMClass=jetbrains-studio\n')
+def androidsdk():
+    d = H + '/Android/Sdk/cmdline-tools'; fresh(d + '/latest'); x = page('https://dl.google.com/android/repository/repository2-3.xml'); x = x[x.index('path="cmdline-tools;latest"'):]; m = re.search(r'<checksum[^>]*>([0-9a-f]{40})</checksum>\s*<url>(commandlinetools-linux-\d+_latest\.zip)</url>', x)
+    f = get('https://dl.google.com/android/repository/' + m[2], 'sha1', m[1]); os.makedirs(d, exist_ok=True); run('unzip', '-q', '-o', f, '-d', d + '/.new', words='Unpacking', at=.9); os.rename(d + '/.new/cmdline-tools', d + '/latest'); os.rmdir(d + '/.new'); os.remove(f)
+def godot():
+    t = newest('godotengine/godot'); n = f'Godot_v{t}_linux.x86_64'; b = f'https://github.com/godotengine/godot/releases/download/{t}/'; s = next(l.split()[0] for l in page(b + 'SHA512-SUMS.txt').split('\n') if l.endswith(' ' + n + '.zip')); f = get(b + n + '.zip', 'sha512', s); d = H + '/.local/share/devzos/godot'; os.makedirs(d, exist_ok=True)
+    with zipfile.ZipFile(f) as z, z.open(n) as i, open(d + '/godot.new', 'wb') as o: shutil.copyfileobj(i, o)
+    os.chmod(d + '/godot.new', 0o755); os.replace(d + '/godot.new', d + '/godot'); os.remove(f); os.makedirs(BIN, exist_ok=True); os.path.lexists(BIN + '/godot') or os.symlink(d + '/godot', BIN + '/godot')
+    try: open(d + '/icon.svg', 'wb').write(req(f'https://raw.githubusercontent.com/godotengine/godot/{t}/icon.svg').read(200000))
+    except OSError: pass
+    desktop('devzos-godot', 'Godot', d + '/godot', d + '/icon.svg', 'StartupWMClass=Godot\n')
+OWN = {'nodejs': ['.nvm'], 'pnpm': [], 'uv': [], 'platformio': [], 'jupyter': ['.venvs/ai', '.local/share/applications/devzos-jupyter.desktop'], 'pytorch': [], 'rust': [], 'flutter': ['flutter'], 'androidstudio': ['android-studio', '.local/share/applications/devzos-android-studio.desktop'], 'androidsdk': ['Android/Sdk/cmdline-tools/latest'], 'godot': ['.local/share/devzos/godot', '.local/bin/godot', '.local/share/applications/devzos-godot.desktop']}
+def remove(n):
+    if not os.path.exists(f'{MARK}/{n}'): raise Stop('devzOS did not install this one, so it does not delete it')
+    if n in ('uv', 'platformio'): run('pipx', 'uninstall', n)
+    if n == 'pnpm': run(*nvm('nvm use default >/dev/null && npm uninstall -g pnpm'))
+    if n == 'pytorch': run(BIN + '/uv', 'pip', 'uninstall', '--python', VENV + '/bin/python', 'torch', 'torchvision')
+    if n == 'rust': run('rustup', 'toolchain', 'uninstall', 'stable')
+    for x in OWN[n]:
+        x = f'{H}/{x}'
+        if os.path.islink(x) or os.path.isfile(x): os.remove(x)
+        elif os.path.isdir(x): shutil.rmtree(x)
+    os.remove(f'{MARK}/{n}')
+if __name__ == '__main__':
+    if os.getuid() == 0: sys.exit('Not as root')
+    if len(sys.argv) != 3 or sys.argv[1] not in ('install', 'remove') or sys.argv[2] not in OWN: sys.exit('devz-env install|remove NAME')
+    what, n = sys.argv[1:]
+    try:
+        if what == 'remove': remove(n)
+        else: globals()[n](); os.makedirs(MARK, exist_ok=True); open(f'{MARK}/{n}', 'w').close()
+        say(1, 'Ready')
+    except Stop as e: sys.exit(str(e))
+    except urllib.error.URLError as e: print(e); sys.exit('No connection to the internet, or the address did not answer')
+    except (OSError, KeyError, ValueError, StopIteration, TypeError) as e: print(repr(e)); sys.exit('It could not be installed')

@@ -1,0 +1,52 @@
+#!/usr/bin/python3 -I
+# devzOS Software: a short list of good programs, installed from Debian or from their makers.
+import sys
+from devzui import *
+C = catalog(); inst = [None]; NAMES = {'dev': 'Development', 'net': 'Internet', 'office': 'Office', 'media': 'Media', 'sys': 'System'}
+is_in = lambda i: is_ready(C, i, inst[0])
+def refresh(a, then=None): bg(have, lambda h: (inst.__setitem__(0, h or set()), then() if then else a.again()))
+def install(a, i, what='install'):
+    if Job.busy: return a.say('Please wait until the other program is ready')
+    c = C[i]
+    if what == 'install' and c.get('Terms') and a.ask(c['Name'], go='Agree and install', text=c['Terms']) is None: return
+    if what == 'remove' and a.ask(f"Remove {c['Name']}?", go='Remove', text='Your own files stay where they are.', red=True) is None: return
+    def done(ok, m): a.say(f"{c['Name']} is {'ready' if what == 'install' else 'removed'}" if ok else m, 8); refresh(a); i == 'devkit' and spawn('pkill', '-HUP', '-x', 'devz-shell')
+    Job.run(what, i, done)
+def open_(i):
+    d = Gio.DesktopAppInfo.new(C[i]['App'] + '.desktop') if C[i].get('App') else None
+    if d: d.launch([], None)
+def action(a, i):
+    if i in Job.busy: f, w = Job.busy[i]; return label(f'{w}, {int(f * 100)}%', 'dim')
+    if not is_in(i): return button('Get', lambda: install(a, i))
+    return button('Open', lambda: open_(i), 'go') if C[i].get('App') else cls(label('Ready', valign=Gtk.Align.CENTER), 'tag', 'good')
+def tile(a, i):
+    c = C[i]; b = Gtk.EventBox(); h = cls(box(False, 12, badge(c['Glyph'], c['Colour'], 24), margin=2), 'rw'); h.pack_start(box(True, 0, label(c['Name'], max_width_chars=16), label(c['Text'], 'dim', max_width_chars=22), valign=Gtk.Align.CENTER), True, True, 0)
+    slot = box(False, 0, action(a, i)); h.pack_end(slot, False, False, 0); slot.i = i; a.slots.append(slot); b.add(card(h)); b.connect('button-release-event', lambda *_: detail(a, i)); return b
+def tick(a):
+    for s in a.slots:
+        if s.i in Job.busy: refill(s, [action(a, s.i)])
+def find(a):
+    e = Gtk.SearchEntry(placeholder_text='Search software'); e.set_size_request(280, -1); r = box(True, 12)
+    def ch(*_): q = e.get_text().lower().strip(); a.slots = []; l = [i for i, c in C.items() if q and q in ' '.join((c['Name'], c['Text'], c.get('About', ''))).lower()]; refill(r, [grid([tile(a, i) for i in l])] if l else [label('Nothing found', 'dim')] if q else []); a.rest.set_visible(not q)
+    e.connect('search-changed', ch); return head(e), r
+def page(fn):
+    def b(a): a.slots = []; h, r = find(a); a.rest = box(True, 12); w = fn(a); t = [w.pop(0)] if w and isinstance(w[0], str) else []; [a.rest.pack_start(x, False, False, 0) for x in w]; return t + [h, r, a.rest]
+    return b
+def discover(a):
+    i = 'devkit'; c = C[i]; sl = box(False, 0, action(a, i), valign=Gtk.Align.CENTER); sl.i = i; a.slots.append(sl); h = cls(box(False, 20, badge('server', '#2f6fed', 34), box(True, 3, label(c['Name'], 'h3'), label(c['Text']), valign=Gtk.Align.CENTER)), 'rw', 'hero'); h.pack_end(sl, False, False, 0)
+    return ['Software', h, label('For developers', 'h2'), grid([tile(a, i) for i in ('code', 'git', 'nodejs', 'docker', 'python', 'geany')]), card(row('Set up everything for your kind of work', 'PHP, frontend, Python, Flutter, AI, DevOps, games and more in Devz Corner', button('Environments', lambda: spawn('devz-devcenter', 'env')), g='layers')), label('Everyday apps', 'h2'), grid([tile(a, i) for i in ('firefox', 'chrome', 'libreoffice', 'vlc', 'gimp', 'thunderbird')])]
+cat = lambda k: page(lambda a: [grid([tile(a, i) for i, c in C.items() if c['Cat'] == k])])
+def installed(a): l = [i for i in C if is_in(i)]; return [grid([tile(a, i) for i in l]) if l else label('Nothing from this list is installed yet', 'dim')]
+def detail(a, i):
+    c = C[i]; a.slots = []
+    def build(_):
+        top = cls(box(False, 18, badge(c['Glyph'], c['Colour'], 50)), 'x'); mb = c.get('Size'); tags = box(False, 6, cls(label('Free'), 'tag', 'good'), *([cls(label(f'{mb} MB'), 'tag')] if mb else []), margin_top=4); top.pack_start(box(True, 2, label(c['Name'], 'h1'), label(c['Text'], 'dim'), tags, valign=Gtk.Align.CENTER), True, True, 0)
+        bs = [button('Remove', lambda: install(a, i, 'remove'))] if is_in(i) and i not in Job.busy else []; top.pack_end(box(False, 8, *bs, action(a, i) if is_in(i) or i in Job.busy else button('Install' + (f', {mb} MB' if mb else ''), lambda: install(a, i), 'go')), False, False, 0)
+        out_ = [button('Back', lambda: a.show(a.cur), 'flat'), top]; out_[0].set_halign(Gtk.Align.START)
+        if i in Job.busy: b = Gtk.ProgressBar(fraction=Job.busy[i][0]); out_.append(b)
+        v = label('...'); src = {'vscode': 'Microsoft', 'dotnet': 'Microsoft', 'chrome': 'Google', 'bruno': 'Bruno', 'hashicorp': 'HashiCorp'}.get(c.get('Repo')) or c.get('From', 'Debian'); p = c.get('Pkgs', '').split()[0] if not c.get('User') else ''; v.set_text('Newest') if not p else bg(lambda: re.search(r'Candidate: (?:\d+:)?([^\s+~-]+)', text('apt-cache', 'policy', p)), lambda m: v.set_text(m[1] if m and m[1] != '(none)' else 'Newest'))
+        return out_ + [label('About', 'h2'), label(c.get('About') or f"{c['Name']}: {c['Text'][0].lower() + c['Text'][1:]}.", wrap=True), card(row('Version', None, v), row('Source', None, label(src)))]
+    a.custom(build); a.redraw = lambda: a.custom(build) if a.redraw else None; Job.see[1:] = [a.redraw]; a.leave.append(lambda: Job.see.__delitem__(slice(1, None)))
+import re
+app = App('devzos-software', 'Software', [('discover', 'Discover', 'star', page(discover)), *[(k, NAMES[k], g, cat(k)) for k, g in (('dev', 'code'), ('net', 'globe'), ('office', 'doc'), ('media', 'music'), ('sys', 'sliders'))], ('installed', 'Installed', 'check', page(installed)), ('updates', 'Updates', 'refresh', lambda a: (spawn('devz-settings', 'updates'), [card(row('Updates are in Settings', 'Opened in a new window'))])[1])])
+Job.see.append(lambda: tick(app)); app.slots = []; app.redraw = None; inst[0] = have(); app.run(sys.argv)

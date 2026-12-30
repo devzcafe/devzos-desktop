@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Software
+Comment=Get and remove programs
+Exec=devz-software %U
+Icon=devzos-software
+Categories=System;
+Keywords=install;apps;store;remove;update;program;
+StartupWMClass=devzos-software

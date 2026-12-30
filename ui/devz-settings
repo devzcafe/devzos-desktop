@@ -1,0 +1,393 @@
+#!/usr/bin/python3 -I
+# devzOS Settings. Every choice is kept in ~/.config/devzos/settings.ini and put into effect by devz-apply.
+import sys, os, re, json, glob, shutil, pwd, grp, time
+from devzui import *
+H = lambda t: label(t, 'h2')
+lines = lambda t: [l for l in t.split('\n') if l.strip()]
+def split_t(l): return [x.replace('\\:', ':').replace('\\\\', '\\') for x in re.split(r'(?<!\\):', l)]
+def size(b):
+    for u in ('B', 'KB', 'MB', 'GB', 'TB'):
+        if b < 1000 or u == 'TB': return f'{b:.0f} {u}' if u in ('B', 'KB', 'MB') else f'{b:.1f} {u}'
+        b /= 1000
+def rd(f, d=''):
+    try: return open(f, errors='replace').read().strip()
+    except OSError: return d
+def sw(key, d, *apply): return switch(conf.num(key, d), lambda v: conf.set(*apply, **{key: int(v)}))
+def sl(key, d, *apply, **k): return slider(conf.num(key, d), lambda v: conf.set(*apply, **{key: v}), **k)
+def cb(key, d, items, *apply, **k): return combo(items, conf.get(key, str(d)), lambda v: conf.set(*apply, **{key: v}), **k)
+
+# ---------------------------------------------------------------- Network
+def network(a):
+    st = row('Wi-Fi', '...', g='wifi'); lst = card(row('Looking for networks...')); eth = row('Ethernet', '...', g='cable'); vpn = row('VPN', '...', g='shield'); busy = [False]
+    def toggle(v): bg(lambda: out('nmcli', 'radio', 'wifi', 'on' if v else 'off'), lambda _: GLib.timeout_add(2500, lambda: (load(), False)[1]))
+    s = switch(False, toggle); st.pack_start(s, False, False, 0)
+    def join(ssid, sec, saved):
+        pw = None
+        if sec and not saved:
+            r = a.ask(f'Connect to {ssid}', [('p', 'Password', True, '')], 'Connect')
+            if not r or not r['p']: return
+            pw = r['p']
+        a.say(f'Connecting to {ssid}...', 30)
+        def work():
+            if saved: return out('nmcli', 'connection', 'up', 'id', ssid, t=45)
+            r = out('nmcli', '--ask', 'device', 'wifi', 'connect', ssid, inp=(pw + '\n') if pw else '', t=45)
+            if r[0]: out('nmcli', 'connection', 'delete', 'id', ssid)
+            return r
+        bg(work, lambda r: (a.say(f'Connected to {ssid}' if r and r[0] == 0 else 'Could not connect. Check the password and try again.'), load(False)))
+    def forget(ssid):
+        if a.ask(f'Forget {ssid}?', go='Forget', text='You will need the password to connect again.', red=True) is not None: bg(lambda: out('nmcli', 'connection', 'delete', 'id', ssid), lambda _: load(False))
+    def details(ssid):
+        t = text('nmcli', '-t', '-f', 'IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,GENERAL.HWADDR', 'device', 'show', wdev[0]); a.ask(ssid, go='Close', text='\n'.join(l.replace(':', ':  ', 1).replace('IP4.', '').replace('GENERAL.', '') for l in lines(t)))
+    wdev = ['']
+    def load(scan=True):
+        if busy[0]: return
+        busy[0] = True
+        def work():
+            d = [split_t(l) for l in lines(text('nmcli', '-t', '-f', 'TYPE,DEVICE,STATE,CONNECTION', 'device'))]; radio = text('nmcli', 'radio', 'wifi') == 'enabled'
+            c = [split_t(l) for l in lines(text('nmcli', '-t', '-f', 'TYPE,NAME,ACTIVE', 'connection'))]
+            n = [split_t(l) for l in lines(text('nmcli', '-t', '-f', 'IN-USE,SIGNAL,SECURITY,SSID', 'device', 'wifi', 'list', '--rescan', 'yes' if scan else 'no', t=25))] if radio else []
+            w = next((x[1] for x in d if x[0] == 'wifi'), ''); return d, radio, c, n, w, text('nmcli', '-g', 'IP4.ADDRESS', 'device', 'show', w).split('/')[0] if w else ''
+        def done(r):
+            busy[0] = False
+            if not r or not a.live('network'): return
+            d, radio, c, n, w, ip = r; wdev[0] = w; s.quiet(radio); saved = {x[1] for x in c if 'wireless' in x[0]}; seen, rows = set(), []
+            now = next((x[3] for x in n if x[0] == '*' and len(x) == 4), '') or next((x[3] for x in d if x[0] == 'wifi' and x[2] == 'connected'), ''); setsub(st, f'Connected to {now}' if now else 'On, not connected' if radio else 'Off' if w else 'No Wi-Fi in this computer')
+            for use, sig, sec, ssid in sorted((x for x in n if len(x) == 4), key=lambda x: (x[0] != '*', x[3] not in saved, -int(x[1] or 0))):
+                if not ssid or ssid in seen: continue
+                seen.add(ssid); secd = sec not in ('', '--'); k = ssid in saved
+                if use == '*': bs = [button('Details', lambda x=ssid: details(x)), button('Disconnect', lambda: bg(lambda: out('nmcli', 'device', 'disconnect', w), lambda _: load(False)))]
+                else: bs = ([button('Forget', lambda x=ssid: forget(x), 'flat')] if k else []) + [button('Connect', lambda x=ssid, y=secd, z=k: join(x, y, z))]
+                rows.append(row(ssid, (f'Secured, {ip}' if secd else f'Open, {ip}') if use == '*' else 'Saved' if k else 'Secured' if secd else 'Open network', *bs, g='wifi' if int(sig or 0) > 40 else 'wifi1'))
+            refill(lst, rows[:14] or [row('No networks found' if radio else 'Wi-Fi is off')])
+            e = [x for x in d if x[0] == 'ethernet']; setsub(eth, 'Connected' if any(x[2] == 'connected' for x in e) else 'Cable not plugged in' if e else 'No cable socket found')
+            v = [x for x in c if x[0] in ('vpn', 'wireguard')]; setsub(vpn, ', '.join(x[1] + (' (on)' if x[2] == 'yes' else '') for x in v) or 'None set up')
+        bg(work, done)
+    def addvpn():
+        f = Gtk.FileChooserDialog(title='Choose a WireGuard file (.conf)', transient_for=a.win, action=Gtk.FileChooserAction.OPEN); f.add_buttons('Cancel', 0, 'Open', 1); r = f.run(); p = f.get_filename(); f.destroy()
+        if r == 1 and p: bg(lambda: out('nmcli', 'connection', 'import', 'type', 'wireguard', 'file', p), lambda r: (a.say('VPN added' if r and r[0] == 0 else 'This file could not be read as WireGuard'), load(False)))
+    vpn.pack_start(button('Add', addvpn, g='plus'), False, False, 0); GLib.idle_add(lambda: (load(False), False)[1]); GLib.timeout_add(1200, lambda: (a.live('network') and load(), False)[1]); a.every(20, lambda: load())
+    return [card(st), box(False, 0, H('Networks')), lst, H('More'), card(eth, vpn)]
+
+# ---------------------------------------------------------------- Bluetooth
+def bluetooth(a):
+    st = row('Bluetooth', '...', g='bluetooth'); mine, near = card(row('...')), card(row('Looking for devices...'))
+    def power(v): bg(lambda: (out('rfkill', 'unblock' if v else 'block', 'bluetooth'), time.sleep(1), out('bluetoothctl', 'power', 'on' if v else 'off')), lambda _: load(False))
+    s = switch(False, power); st.pack_start(s, False, False, 0); G = {'audio-headset': 'headphones', 'audio-headphones': 'headphones', 'audio-card': 'volume', 'input-mouse': 'mouse', 'input-keyboard': 'keyboard', 'phone': 'phone'}; busy = [False]
+    def act(t, m, name):
+        a.say(f'{name}...', 25)
+        def w():
+            if t == 'pair': r = out('bluetoothctl', '--timeout', '20', 'pair', m, t=25); out('bluetoothctl', 'trust', m); return out('bluetoothctl', 'connect', m, t=20) if 'successful' in r[1] else (1, r[1], '')
+            return out('bluetoothctl', t, m, t=20)
+        bg(w, lambda r: (a.say('Done' if r and r[0] == 0 else 'It did not work. Is the device on and near?'), load(False)))
+    def load(scan):
+        if busy[0]: return
+        busy[0] = True
+        def w():
+            on_ = 'Powered: yes' in text('bluetoothctl', 'show')
+            if on_ and scan: out('bluetoothctl', '--timeout', '6', 'scan', 'on', t=12)
+            r = []
+            for l in lines(text('bluetoothctl', 'devices'))[:30] if on_ else []:
+                m = re.match(r'Device ([0-9A-F:]{17}) (.*)', l)
+                if m: i = text('bluetoothctl', 'info', m[1]); b = re.search(r'Battery Percentage:.*\((\d+)\)', i); r.append((m[1], m[2], 'Paired: yes' in i, 'Connected: yes' in i, b and b[1], (re.search(r'Icon: (\S+)', i) or [0, ''])[1]))
+            return on_, r, os.path.exists('/sys/class/bluetooth/hci0')
+        def d(r):
+            busy[0] = False
+            if not r or not a.live('bluetooth'): return
+            s.quiet(r[0]); setsub(st, 'On' if r[0] else 'Off' if r[2] else 'No Bluetooth in this computer'); p = [x for x in r[1] if x[2]]; o = [x for x in r[1] if not x[2] and x[1].replace('-', ':') != x[0]]
+            refill(mine, [row(n, ('Connected' + (f', battery {b}%' if b else '')) if c else 'Saved', button('Remove', lambda m=m, n=n: act('remove', m, n), 'flat'), button('Disconnect' if c else 'Connect', lambda m=m, n=n, c=c: act('disconnect' if c else 'connect', m, n)), g=G.get(ic, 'bluetooth')) for m, n, _, c, b, ic in p] or [row('No devices yet')])
+            refill(near, [row(n, 'Ready to pair', button('Pair', lambda m=m, n=n: act('pair', m, n), 'go'), g=G.get(ic, 'bluetooth')) for m, n, _, c, b, ic in o[:10]] or [row('Nothing found yet' if r[0] else 'Bluetooth is off')])
+        bg(w, d)
+    load(False); GLib.timeout_add(1500, lambda: (a.live('bluetooth') and load(True), False)[1]); a.every(15, lambda: load(True)); return [card(st), H('My devices'), mine, H('Nearby'), near]
+
+# ---------------------------------------------------------------- Display
+def display(a):
+    t = text('xrandr'); outs, cur = {}, None
+    for l in lines(t):
+        m = re.match(r'(\S+) connected( primary)?(?: (\d+x\d+)\+(\d+)\+(\d+))?', l)
+        if m: cur = m[1]; outs[cur] = dict(now=m[3], x=int(m[4] or 0), modes={}, rate=None); continue
+        if re.match(r'\S', l): cur = None
+        m = re.match(r'\s+(\d+x\d+)\s+(.*)', l)
+        if m and cur:
+            r = re.findall(r'(\d+\.\d+)(\*?)', m[2]); outs[cur]['modes'].setdefault(m[1], []).extend(x[0] for x in r)
+            for x, y in r:
+                if y: outs[cur]['rate'] = x
+    names = sorted(outs, key=lambda n: (not n.startswith(('eDP', 'LVDS')), n)); nice = lambda n: 'Built-in' if n.startswith(('eDP', 'LVDS')) else n
+    def setx(args, back):
+        out('xrandr', *args.split()); left = [12]; d = cls(Gtk.Dialog(transient_for=a.win, modal=True, title='Display'), 'devz'); b = d.get_content_area(); l = label('', 'dim'); b.add(box(True, 10, label('Keep this picture?', 'h3'), l, box(False, 8, button('Go back', lambda: d.response(0)), button('Keep', lambda: d.response(1), 'go'), halign=Gtk.Align.END), margin=20))
+        def tick():
+            l.set_text(f'Going back in {left[0]} seconds'); left[0] -= 1
+            if left[0] < 0: d.response(0)
+            return left[0] >= 0
+        tick(); i = GLib.timeout_add_seconds(1, tick); d.show_all(); r = d.run(); left[0] >= 0 and GLib.source_remove(i); d.destroy()
+        if r == 1: conf.set(xrandr=args)
+        else: out('xrandr', *back.split())
+        GLib.timeout_add(800, lambda: (a.live('display') and a.again(), False)[1])
+    old = ' '.join(f'--output {n} --mode {o["now"]} --pos {o["x"]}x0' if o['now'] else f'--output {n} --off' for n, o in outs.items()); r = []
+    pics = box(False, 8, halign=Gtk.Align.CENTER, margin_top=20, margin_bottom=14)
+    for i, n in enumerate(names): b = cls(box(True, 2, label(str(i + 1), 'h3', xalign=.5), label(nice(n), 'dim', xalign=.5), valign=Gtk.Align.CENTER), 'x'); f = cls(Gtk.Box(), 'screen', *(['on'] if i == 0 else [])); f.set_size_request(170, 104); f.set_center_widget(b); pics.add(f)
+    top = card(pics)
+    if len(names) > 1:
+        A, B = names[:2]; on_ = [n for n in names if outs[n]['now']]; mode = 'ext' if len(on_) > 1 and outs[A]['x'] != outs[B]['x'] else 'mir' if len(on_) > 1 else 'one'
+        q = {'ext': f'--output {A} --auto --primary --pos 0x0 --output {B} --auto --right-of {A}', 'mir': f'--output {A} --auto --primary --output {B} --auto --same-as {A}', 'one': f'--output {A} --auto --primary --output {B} --off', 'two': f'--output {B} --auto --primary --output {A} --off'}
+        top.pack_start(box(False, 8, *[button(t, lambda k=k: setx(q[k], old), *(['go'] if k == mode else [])) for k, t in (('ext', 'Extend'), ('mir', 'Mirror'), ('one', 'Only screen 1'), ('two', 'Only screen 2'))], halign=Gtk.Align.CENTER, margin_bottom=16), False, False, 0)
+    r.append(top)
+    if names:
+        n = next((x for x in names if outs[x]['now']), names[0]); o = outs[n]; m = o['modes']
+        rows = [row('Resolution', None, combo([(k, k.replace('x', ' × ')) for k in list(m)[:14]], o['now'], lambda v: v != o['now'] and setx(f'--output {n} --mode {v}', old))), row('Size', 'Text, apps and icons. Open apps follow after you log in again.', combo([(100, '100%'), (125, '125%'), (150, '150%'), (200, '200%')], conf.num('scale', 100), lambda v: conf.set('theme', scale=v)))]
+        if o['now'] in m: rows.append(row('Refresh rate', None, combo([(x, f'{float(x):g} Hz') for x in dict.fromkeys(m[o['now']])], o['rate'], lambda v: setx(f'--output {n} --mode {o["now"]} --rate {v}', old))))
+        b = text('brightnessctl', '-m', '-c', 'backlight').split(',')
+        if len(b) > 3: rows.append(row('Brightness', None, slider(int(b[3].strip('%')), lambda v: later('bri', lambda: spawn('brightnessctl', '-q', '-c', 'backlight', 'set', f'{v}%'), 60), 5)))
+        r += [H('Built-in screen' if nice(n) == 'Built-in' else n), card(*rows)]
+    def warm(v): conf.set(warmth=v); later('w', lambda: spawn('/usr/libexec/devz-apply', 'night-now'), 80); later('w2', lambda: spawn('/usr/libexec/devz-apply', 'night'), 2500)
+    return r + [H('Eyes'), card(row('Night light', 'Warmer colours from 18:00 to 06:00', switch(conf.num('night'), lambda v: conf.set('night', night=int(v)))), row('Warmth', None, slider(conf.num('warmth', 45), warm)))]
+
+# ---------------------------------------------------------------- Sound
+def sound(a):
+    pj = lambda k: json.loads(text('pactl', '-f', 'json', 'list', k) or '[]'); info = json.loads(text('pactl', '-f', 'json', 'info') or '{}'); r = []
+    pct = lambda d: max([int(v['value_percent'].strip('%')) for v in d['volume'].values()] or [0]) if d.get('volume') else 0
+    for kind, one, dk, head, lab in (('sinks', 'sink', 'default_sink_name', 'Output', 'Volume'), ('sources', 'source', 'default_source_name', 'Input', 'Level')):
+        ds = [d for d in pj(kind) if '.monitor' not in d['name']]; cur = next((d for d in ds if d['name'] == info.get(dk)), ds[0] if ds else None); r.append(H(head))
+        if not cur: r.append(card(row('No device found', 'Plug in headphones or a microphone' if one == 'source' else None))); continue
+        rows = [row('Device', None, combo([(d['name'], re.sub(r'^.*High Definition Audio (?:Controller )?', '', d['description'])) for d in ds], cur['name'], lambda v, one=one: bg(lambda: out('pactl', f'set-default-{one}', v), lambda _: a.live('sound') and a.again()), w=260))]; pts = cur.get('ports') or []
+        if len(pts) > 1: rows.append(row('Plug', None, combo([(p['name'], p['description']) for p in pts], cur.get('active_port'), lambda v, n=cur['name'], one=one: spawn('pactl', f'set-{one}-port', n, v), w=260)))
+        rows.append(row(lab, None, slider(pct(cur), lambda v, n=cur['name'], one=one: later(one, lambda: (spawn('pactl', f'set-{one}-volume', n, f'{v}%'), spawn('pactl', f'set-{one}-mute', n, '0')), 50))))
+        rows.append(row('Mute', None, switch(cur.get('mute'), lambda v, n=cur['name'], one=one: spawn('pactl', f'set-{one}-mute', n, str(int(v))))))
+        if one == 'sink' and len(cur['volume']) == 2:
+            def bal(v, n=cur['name']):
+                p = pct(next((d for d in pj('sinks') if d['name'] == n), cur)); spawn('pactl', 'set-sink-volume', n, f'{int(p * min(1, (100 - v) / 50))}%', f'{int(p * min(1, v / 50))}%')
+            rows.insert(-1, row('Balance', None, slider(50 + 50 * cur.get('balance', 0), lambda v: later('bal', lambda: bal(v), 150))))
+        r.append(card(*rows))
+    if len(r) and shutil.which('pw-play') and os.path.exists('/usr/share/sounds/alsa/Front_Center.wav'): r.append(card(row('Test the speakers', None, button('Play', lambda: spawn('pw-play', '/usr/share/sounds/alsa/Front_Center.wav'), g='play'))))
+    return r
+
+# ---------------------------------------------------------------- Power
+def power(a):
+    r = []; m = [('0', 'Never'), ('5', '5 minutes'), ('10', '10 minutes'), ('15', '15 minutes'), ('20', '20 minutes'), ('30', '30 minutes'), ('60', '1 hour')]
+    if os.path.exists('/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq'):
+        now = [rd('/etc/devzos/power', 'balanced')]
+        def go(v): admin('power', v, done=lambda ok, t: (now.__setitem__(0, v) if ok else p.mark(now[0]), a.say('Changed' if ok else t)))
+        p = picks([('saver', 'Battery saver', 'Longest battery life', badge('bat4', '#2c8a55')), ('balanced', 'Balanced', 'Good for daily work', badge('power')), ('fast', 'Fast', 'For builds and tests', badge('chip', '#c0412f'))], now[0], go); r.append(p)
+    b = next(iter(glob.glob('/sys/class/power_supply/BAT*')), None)
+    if b:
+        l, s, bar = label('', 'h3'), label('', 'dim'), cls(Gtk.ProgressBar(valign=Gtk.Align.CENTER), 'green'); bar.set_size_request(330, -1)
+        def tick():
+            c = int(rd(b + '/capacity', '0')); st = rd(b + '/status'); e, p = [float(rd(f'{b}/{x}', '0') or 0) for x in (('energy_now', 'power_now') if os.path.exists(b + '/energy_now') else ('charge_now', 'current_now'))]; l.set_text(f'{c}%'); bar.set_fraction(c / 100); h = e / p if p > 0 else 0
+            s.set_text(f'{int(h)} h {int(h % 1 * 60)} min left' if st == 'Discharging' and 0 < h < 48 else {'Charging': 'Charging', 'Full': 'Full', 'Not charging': 'Plugged in, not charging', 'Discharging': 'On battery'}.get(st, st))
+        tick(); a.every(5, tick); h = cls(box(False, 14, badge('bat4', '#2c8a55', 24), box(True, 0, l, s, valign=Gtk.Align.CENTER)), 'rw'); h.pack_end(bar, False, False, 0); r.append(card(h))
+    lid = (re.search(r'^HandleLidSwitch=(\w+)', rd('/etc/systemd/logind.conf.d/60-devzos-lid.conf'), re.M) or [0, 'suspend'])[1]
+    r += [H('Screen and sleep'), card(row('Turn off screen', 'When nobody touches the computer', cb('screen_min', 10, m, 'lock')), row('Sleep', 'On battery', combo(m, conf.num('sleep_bat', 20), lambda v: hup(sleep_bat=v))), row('Sleep', 'Plugged in', combo(m, conf.num('sleep_ac', 0), lambda v: hup(sleep_ac=v))),
+        *([row('Close the lid', None, combo([('suspend', 'Sleep'), ('lock', 'Lock'), ('poweroff', 'Shut down'), ('ignore', 'Do nothing')], lid, lambda v: admin('lid', v, done=a.told('Changed'))))] if glob.glob('/proc/acpi/button/lid/*') else []), row('Power button', 'Asks what to do', label('Ask what to do', 'dim')))]
+    return r
+
+# ---------------------------------------------------------------- Appearance
+ACC = ['#2f6fed', '#0f8a83', '#7463d8', '#c2542d', '#a8456b', '#2c8a55', '#5b6885']
+def appearance(a):
+    def pic(n, w=270, h=150):
+        try: return Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(n, w, h, True))
+        except GLib.Error: return Gtk.Image()
+    def look(v): conf.set('theme', theme=v); GLib.timeout_add(120, lambda: (a.restyle(), False)[1])
+    r = [picks([('dark', 'Dark', None, pic(DATA + '/thumbs/dark.png')), ('light', 'Light', None, pic(DATA + '/thumbs/light.png')), ('auto', 'Follow the sun', 'Dark from 18:00 to 06:00', pic(DATA + '/thumbs/sun.png'))], conf.get('theme', 'dark'), look)]
+    dots = box(False, 8); cur = conf.get('accent', ACC[0]).lower()
+    for c in ACC:
+        b = cls(Gtk.Button(valign=Gtk.Align.CENTER), 'dotc'); p = Gtk.CssProvider(); p.load_from_data(f'button {{ background: {c}; }}'.encode()); b.get_style_context().add_provider(p, 900); on(b, 'on', c == cur); b.connect('clicked', lambda _, c=c: (conf.set('theme', accent=c), a.restyle())); dots.add(b)
+    r += [card(row('Accent colour', None, dots)), H('Wallpaper')]; wf = os.path.join(CONF, 'wallpaper'); w = rd(wf); g = Gtk.FlowBox(homogeneous=True, max_children_per_line=4, min_children_per_line=4, column_spacing=12, row_spacing=12, selection_mode=Gtk.SelectionMode.NONE)
+    def setw(p):
+        os.makedirs(CONF, exist_ok=True)
+        if p: open(wf, 'w').write(p + '\n')
+        elif os.path.exists(wf): os.remove(wf)
+        spawn('pkill', '-HUP', '-x', 'devz-shell'); a.again()
+    names = [(None, DATA + ('/devzos-dark.png' if is_dark() else '/devzos-light.png'))] + [(f'{DATA}/devzos-{n}.png',) * 2 for n in ('green', 'purple', 'orange')]
+    if w and w not in [x[0] for x in names]: names.append((w, w))
+    for v, f in names: b = cls(Gtk.Button(), 'pick', 'wall'); b.add(pic(f.replace('/devzos-', '/thumbs/') if f.startswith(DATA) else f, 205, 116)); on(b, 'on', (w or None) == v); b.connect('clicked', lambda _, v=v: setw(v)); g.add(b)
+    def choose():
+        f = Gtk.FileChooserDialog(title='Choose a picture', transient_for=a.win, action=Gtk.FileChooserAction.OPEN); f.add_buttons('Cancel', 0, 'Use', 1); x = Gtk.FileFilter(); x.add_pixbuf_formats(); f.set_filter(x); f.set_current_folder(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser('~')); q = f.run(); p = f.get_filename(); f.destroy(); q == 1 and p and setw(p)
+    fonts = [(f'{n} {s}', f'{n}, {s}') for n in ('Figtree', 'Noto Sans', 'DejaVu Sans') for s in ('9.5', '10.5', '12')]
+    return r + [g, card(row('Your own picture', None, button('Choose', choose, g='photo'))), card(row('Interface font', 'For normal apps', combo(fonts, conf.get('font', 'Figtree 10.5'), lambda v: conf.set('theme', font=v))), row('Pointer size', None, combo([(24, 'Normal'), (32, 'Large'), (48, 'Very large')], conf.num('cursor', 24), lambda v: conf.set('theme', cursor=v))))]
+
+# ---------------------------------------------------------------- Taskbar, start menu, notifications
+def hup(**k): conf.set(**k); later('hup', lambda: spawn('pkill', '-HUP', '-x', 'devz-shell'), 400)
+def shsw(k, d): return switch(conf.num(k, d), lambda v: hup(**{k: int(v)}))
+def taskbar(a):
+    return [picks([('float', 'Floating', 'Rounded, with a small gap', badge('dock')), ('full', 'Full width', 'Edge to edge, no gap', badge('dock', '#5b6885'))], conf.get('bar_style', 'float'), lambda v: hup(bar_style=v)), H('Layout'),
+        card(row('App icons', None, combo([(0, 'Left'), (1, 'Middle')], conf.num('bar_center'), lambda v: hup(bar_center=v))), row('Height', None, slider(conf.num('bar_height', 52), lambda v: hup(bar_height=v), 46, 68))), H('Show'),
+        card(row('Search button', None, shsw('bar_search', 1)), *([row('Local server status', 'Dot with localhost', shsw('bar_server', 1))] if os.path.exists('/etc/devzos/devkit') else []), row('Keyboard layout', 'EN or বাং', shsw('bar_lang', 1)))]
+def pins():
+    import configparser as c
+    k = c.ConfigParser(interpolation=None, strict=False); k.optionxform = str; k.read(DATA + '/apps.conf'); l = conf.d.get('pinned', k.get('menu', 'Pinned', fallback='')).split(';'); have = {x.get_id() for x in Gio.AppInfo.get_all()}; n = sum(x + '.desktop' in have for x in l if x); return f'{n} apps pinned'
+def save_all():
+    with open(INI + '.new', 'w') as f: f.write('[devzos]\n' + ''.join(f'{k}={v}\n' for k, v in sorted(conf.d.items())))
+    os.replace(INI + '.new', INI); spawn('pkill', '-HUP', '-x', 'devz-shell')
+def startmenu(a):
+    return [H('Show'), card(row('Places', 'Home, Documents, Downloads, Pictures', shsw('menu_places', 1)), row('First page', None, combo([('pinned', 'Pinned apps'), ('all', 'All apps')], conf.get('menu_first', 'pinned'), lambda v: hup(menu_first=v)))), H('Pinned apps'), card(row(pins(), 'Right-click an app in the menu to pin or unpin it', button('Reset', lambda: (conf.load(), conf.d.pop('pinned', 0), conf.d.pop('pinned_bar', 0), save_all(), a.again()))), row('Shortcut', None, label('Super', 'keycap', valign=Gtk.Align.CENTER)))]
+def notifications(a):
+    P = [('top-right', 'Top right'), ('top-center', 'Top middle'), ('top-left', 'Top left'), ('bottom-right', 'Bottom right'), ('bottom-left', 'Bottom left')]
+    return [card(row('Do not disturb', 'Messages wait until you turn this off', switch(conf.num('dnd'), lambda v: conf.set('notify', dnd=int(v)))), row('Position', None, cb('notify_pos', 'top-right', P, 'notify')), row('Stay on screen', None, cb('notify_time', 6, [(3, '3 seconds'), (6, '6 seconds'), (10, '10 seconds'), (20, '20 seconds')], 'notify'))), card(row('Try it', None, button('Show a message', lambda: spawn('notify-send', '-i', 'devzos-settings', 'Hello from devzOS', 'This is how messages look.'))))]
+
+# ---------------------------------------------------------------- Keyboard and mouse
+def keyboard(a):
+    K = 'org.freedesktop.ibus.general'; names = {'xkb:us::eng': 'English (US)', 'xkb:gb:extd:eng': 'English (UK)', 'ibus-avro': 'বাংলা (Avro Phonetic)', 'xkb:bd::ben': 'বাংলা (National)', 'xkb:bd:probhat:ben': 'বাংলা (Probhat)', 'xkb:in::hin': 'हिन्दी', 'xkb:ara::ara': 'العربية'}; r = []
+    if text('gsettings', 'writable', K, 'preload-engines') == 'true':
+        cur = re.findall(r"'([^']+)'", text('gsettings', 'get', K, 'preload-engines'))
+        def put(l): v = str(l); out('gsettings', 'set', K, 'preload-engines', v); out('gsettings', 'set', K, 'engines-order', v); a.again()
+        c = [row(names.get(e, e), 'Default' if i == 0 else 'Type Bangla with English letters' if e == 'ibus-avro' else None, *([button('Remove', lambda e=e: put([x for x in cur if x != e]))] if i else [])) for i, e in enumerate(cur)]
+        more = [(k, v) for k, v in names.items() if k not in cur]
+        if more: x = combo([('', 'Choose')] + more, '', lambda v: put(cur + [v])); c.append(row('Add a layout', None, x))
+        r += [H('Layouts'), card(*c)]
+    keys = [('Start menu', ('Super',)), ('Terminal', ('Ctrl', 'Alt', 'T')), ('Files', ('Super', 'E')), ('Settings', ('Super', 'I')), ('Switch layout', ('Super', 'Space')), ('Lock', ('Super', 'L')), ('Show desktop', ('Super', 'D')), ('Window to the side', ('Super', '← →')), ('Screenshot', ('Print',))]
+    return r + [H('Shortcuts'), card(*[row(t, None, box(False, 5, *[label(x, 'keycap', valign=Gtk.Align.CENTER) for x in k])) for t, k in keys]), H('Typing'), card(row('Repeat speed', None, sl('key_speed', 50, 'keys')))]
+def mouse(a):
+    pad = 'Tapping Enabled (' in ''.join(text('xinput', 'list-props', i) for i in re.findall(r'id=(\d+)\s+\[slave\s+pointer', text('xinput', 'list', '--short')))
+    r = [H('Mouse'), card(row('Pointer speed', None, sl('mouse_speed', 50, 'input')), row('Main button', None, cb('mouse_left', 0, [(0, 'Left'), (1, 'Right')], 'input')), row('Natural scrolling', None, sw('mouse_natural', 0, 'input'))), H('Touchpad')]
+    if pad: r.append(card(row('Tap to click', None, sw('pad_tap', 1, 'input')), row('Natural scrolling', 'Content follows your fingers', sw('pad_natural', 1, 'input')), row('Turn off while typing', None, sw('pad_typing', 1, 'input')), row('Speed', None, sl('pad_speed', 60, 'input'))))
+    else: r.append(card(row('No touchpad found', 'It may be turned off in the BIOS settings of this computer')))
+    return r
+
+# ---------------------------------------------------------------- Users
+def users(a):
+    me = pwd.getpwuid(os.getuid()); full = me.pw_gecos.split(',')[0] or me.pw_name; adm = lambda u: u in grp.getgrnam('sudo').gr_mem
+    def passwd():
+        v = a.ask('Change password', [('o', 'Password now', True, ''), ('n', 'New password', True, ''), ('m', 'New password again', True, '')], 'Change')
+        if not v: return
+        if v['n'] != v['m']: return a.say('The two new passwords are not the same')
+        def done(r): e = (r[2] if r else '').strip().split('\n'); a.say('Password changed' if r and r[0] == 0 else 'Not changed: ' + next((l.split(':', 1)[-1].strip() for l in e if re.search('BAD|fail|must|short|simple|same|unchanged|manipulation', l)), 'check the password you use now'))
+        bg(lambda: out('passwd', inp=f"{v['o']}\n{v['n']}\n{v['n']}\n"), done)
+    def add():
+        v = a.ask('Add a user', [('f', 'Full name', False, ''), ('u', 'User name (small letters)', False, ''), ('p', 'Password', True, ''), ('q', 'Password again', True, '')], 'Add')
+        if not v: return
+        if v['p'] != v['q']: return a.say('The two passwords are not the same')
+        admin('adduser', v['u'], v['f'], 'user', inp=v['p'] + '\n', done=lambda ok, m: (a.say(f"{v['u']} added" if ok else m), a.live('users') and a.again()))
+    top = cls(box(False, 16, cls(Gtk.Label(label=full[:1].upper(), valign=Gtk.Align.CENTER), 'avatar'), box(True, 0, label(full, 'h3'), label(f"{me.pw_name}, {'administrator' if adm(me.pw_name) else 'user'}", 'dim'), valign=Gtk.Align.CENTER)), 'rw'); top.pack_end(button('Change password', passwd), False, False, 0)
+    auto = os.path.exists('/etc/lightdm/lightdm.conf.d/60-devzos-autologin.conf'); s = switch(auto, lambda v: admin('autologin', 'on' if v else 'off', done=lambda ok, m: (ok or s.quiet(not v), a.say(('You will go straight to the desktop' if v else 'The password is asked again') if ok else m))))
+    oth = [p for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000 and p.pw_uid != me.pw_uid]
+    return [card(top), H('Login'), card(row('Log in automatically', 'Skips the login screen', s), row('Lock after sleep', None, sw('lock_sleep', 1, 'lock'))), H('Other users'), card(*[row(p.pw_gecos.split(',')[0] or p.pw_name, 'Administrator' if adm(p.pw_name) else 'User', lead=cls(Gtk.Label(label=p.pw_name[:1].upper()), 'avatar', 'small')) for p in oth], row('Add a user', None, button('Add user', add, 'go', g='plus')))]
+
+# ---------------------------------------------------------------- Date and language
+def language(a):
+    t = dict(l.split('=', 1) for l in lines(text('timedatectl', 'show')) if '=' in l)
+    def ntp(v): bg(lambda: out('timedatectl', 'set-ntp', str(v).lower(), t=90), lambda r: r and r[0] and (s.quiet(not v), a.say('Not changed')))
+    def zone():
+        d = cls(Gtk.Dialog(transient_for=a.win, modal=True, title='Time zone'), 'devz'); d.set_default_size(420, 520); e = Gtk.SearchEntry(); lb = Gtk.ListBox(); zs = lines(text('timedatectl', 'list-timezones')); sc = Gtk.ScrolledWindow(vexpand=True); sc.add(lb)
+        for z in zs: x = Gtk.ListBoxRow(); x.z = z; x.add(label(z.replace('_', ' '), margin=8)); lb.add(x)
+        lb.set_filter_func(lambda x: e.get_text().lower().replace(' ', '_') in x.z.lower()); e.connect('search-changed', lambda *_: lb.invalidate_filter())
+        lb.connect('row-activated', lambda _, x: (d.destroy(), bg(lambda: out('timedatectl', 'set-timezone', x.z, t=90), lambda r: (a.say('Time zone changed' if r and r[0] == 0 else 'Not changed'), a.live('language') and a.again())))); d.get_content_area().add(box(True, 10, margin=14)); b = d.get_content_area().get_children()[0]; b.pack_start(e, False, False, 0); b.pack_start(sc, True, True, 0); d.show_all()
+    s = switch(t.get('NTP') == 'yes', ntp); L = {l.split('=')[0]: l.split('=')[1].strip('"')[:5] for l in lines(rd('/etc/default/locale')) if '=' in l and l[0] != '#'}; lang, fm = L.get('LANG', 'en_US'), L.get('LC_TIME', L.get('LANG', 'en_US'))
+    def loc(x, y): a.say('Working...', 60); admin('locale', x, y, done=lambda ok, m: (a.say('Changed. Log out and in again to see it.' if ok else m), a.live('language') and ok and a.again()))
+    return [H('Date and time'), card(row('Set automatically', 'From the internet', s), row('Time zone', None, button(t.get('Timezone', ''), zone)), row('Time format', None, combo([(1, '24 hours'), (0, '12 hours')], conf.num('clock24', 1), lambda v: hup(clock24=v))), row('Show seconds', 'In the taskbar and on the desktop', switch(conf.num('clock_sec', 0), lambda v: hup(clock_sec=int(v))))), H('Language'),
+        card(row('System language', None, combo([('en_US', 'English (US)'), ('en_GB', 'English (UK)'), ('bn_BD', 'বাংলা (বাংলাদেশ)')], lang, lambda v: loc(v, fm))), row('Formats', 'Dates, numbers and money', combo([('en_US', 'United States'), ('en_GB', 'United Kingdom'), ('bn_BD', 'Bangladesh, ৳')], fm, lambda v: loc(lang, v))))]
+
+# ---------------------------------------------------------------- Default apps, startup
+def defaults(a):
+    T = [('globe', 'Web', 'Links and local sites', ['x-scheme-handler/http', 'x-scheme-handler/https', 'text/html']), ('code', 'Code', '.php, .js, .css, .json', ['application/x-php', 'text/javascript', 'application/javascript', 'text/css', 'application/json', 'text/x-python']), ('doc', 'Text', '.txt, .log', ['text/plain']), ('folder', 'Files', 'Folders', ['inode/directory']), ('photo', 'Photos', '.png, .jpg, .webp', ['image/png', 'image/jpeg', 'image/webp', 'image/gif']), ('music', 'Music', '.mp3, .ogg', ['audio/mpeg', 'audio/ogg', 'audio/flac', 'audio/x-wav']), ('film', 'Video', '.mp4, .mkv', ['video/mp4', 'video/x-matroska', 'video/webm']), ('pdf', 'PDF', '.pdf', ['application/pdf'])]; rows = []
+    for g, t, s, ms in T:
+        l = {x.get_id(): x for x in Gio.AppInfo.get_all_for_type(ms[0]) if x.get_id()}
+        if g == 'code': l.update({x.get_id(): x for x in Gio.AppInfo.get_all_for_type('text/plain') if x.get_id()})
+        c = Gio.AppInfo.get_default_for_type(ms[0], False)
+        if g == 'code' and not c: c = Gio.AppInfo.get_default_for_type('text/plain', False)
+        if not l: rows.append(row(t, s, label('No app yet', 'dim'), g=g)); continue
+        def ch(v, ms=ms, l=l):
+            for m in ms: l[v].set_as_default_for_type(m)
+        rows.append(row(t, s, combo([(k, appname(x)) for k, x in l.items()], c.get_id() if c else None, ch, w=210), g=g))
+    return [H('Open with'), card(*rows)]
+def startup(a):
+    S = [('apache2', 'Apache', 'server', '#a8456b'), ('mariadb', 'MySQL (MariaDB)', 'db', '#1c6fb8'), *[(os.path.basename(p)[:-8], 'PHP-FPM', 'code', '#7463d8') for p in glob.glob('/usr/lib/systemd/system/php*-fpm.service')], ('postgresql', 'PostgreSQL', 'db', '#1c6fb8'), ('redis-server', 'Redis', 'layers', '#c0412f'), ('docker', 'Docker', 'box', '#1c6fb8'), ('ssh', 'SSH', 'terminal', '#44526f'), ('cups', 'Printing', 'printer', '#5b6885'), ('bluetooth', 'Bluetooth', 'bluetooth', '#2f6fed')]; rows = []
+    for u, t, g, c in S:
+        e = text('systemctl', 'is-enabled', u)
+        if e not in ('enabled', 'disabled'): continue
+        def ch(v, u=u, t=t):
+            if u == 'ssh' and not v and a.ask('Turn off SSH?', go='Turn off', text='Computers connected through SSH will not be able to connect again.', red=True) is None: return sws[u].quiet(True)
+            admin('service', u, 'on' if v else 'off', done=lambda ok, m: (ok or sws[u].quiet(not v), a.say(f"{t} is {'on' if v else 'off'}" if ok else m)))
+        startup.s = sws = getattr(startup, 's', {}); sws[u] = switch(e == 'enabled', ch); rows.append(row(t, u, sws[u], lead=badge(g, c, 17)))
+    d = os.path.expanduser('~/.config/autostart'); ap = []
+    for f in sorted(glob.glob(d + '/*.desktop')):
+        x = rd(f); n = (re.search(r'^Name=(.*)', x, re.M) or [0, os.path.basename(f)])[1]; ap.append(row(n, None, button('Remove', lambda f=f: (os.remove(f), a.again()))))
+    def add(v):
+        i = Gio.DesktopAppInfo.new(v)
+        if i and i.get_filename(): os.makedirs(d, exist_ok=True); shutil.copy(i.get_filename(), d); a.again()
+    al = sorted(((x.get_id(), appname(x)) for x in Gio.AppInfo.get_all() if x.should_show() and x.get_id()), key=lambda x: x[1].lower()); b = label('', 'dim'); bg(lambda: text('systemd-analyze', 'time'), lambda t: b.set_text('Last boot took ' + (re.search(r'= (.*)', t or '') or [0, '?'])[1].split('\n')[0].strip()))
+    return [H('Services at boot'), card(*rows or [row('None')]), H('Apps at login'), card(*ap, row('Add an app', 'Opens each time you log in', combo([('', 'Choose')] + al, '', add))), b]
+
+# ---------------------------------------------------------------- Storage
+def storage(a):
+    u = shutil.disk_usage('/'); cols = ['#2f6fed', '#0f8a83', '#7463d8', '#b5791c', '#8a94aa']; bar = Gtk.DrawingArea(); bar.set_size_request(-1, 16); parts = [('Used', u.used, cols[0])]; leg = box(False, 18, margin_top=6)
+    def draw(w, c):
+        W, x = w.get_allocated_width(), 0; c.set_source_rgba(.5, .56, .68, .28); c.rectangle(0, 0, W, 16); c.fill()
+        for _, n, k in parts: g = Gdk.RGBA(); g.parse(k); Gdk.cairo_set_source_rgba(c, g); c.rectangle(x, 0, max(W * n / u.total - 1, 1), 16); c.fill(); x += W * n / u.total
+    bar.connect('draw', draw)
+    def legend(): refill(leg, [box(False, 6, *[Gtk.Label() for _ in ()], label(f'● {n}  {size(b)}', 'dim')) for n, b, _ in parts]); [Gtk.Label.set_markup(x.get_children()[0], f'<span foreground="{p[2]}">●</span> {p[0]}  {size(p[1])}') for x, p in zip(leg.get_children(), parts)]
+    legend(); top = card(cls(box(True, 8, box(False, 0, label('Internal disk')), bar, leg), 'rw')); top.get_children()[0].get_children()[0].pack_end(label(f'{size(u.used)} of {size(u.total)} used', 'dim'), False, False, 0)
+    du = lambda *p: sum(int(l.split()[0]) for l in lines(text('du', '-sxb', *p, t=60)) if l.split()[0].isdigit()); hm = os.path.expanduser('~')
+    def w1(): ap = du('/usr', '/opt'); h = du(hm); d = du('/var/lib/mysql', '/var/lib/postgresql'); return ap, h, d
+    def d1(r):
+        if r and a.live('storage'): rest = max(u.used - sum(r), 0); parts[:] = [p for p in (('Apps', r[0], cols[0]), ('My files', r[1], cols[3]), ('Databases', r[2], cols[2]), ('Other', rest, cols[4])) if p[1] > 1e6]; legend(); bar.queue_draw()
+    bg(w1, d1); rows = []; tr = hm + '/.local/share/Trash'
+    def item(t, s, path, btn, act, q):
+        l = label('...', 'dim'); bg(lambda: du(*path), lambda n: l.set_text(size(n or 0)))
+        def go():
+            if q and a.ask(q, go=btn, text='This cannot be undone.', red=True) is None: return
+            act()
+        rows.append(row(t, s, l, button(btn, go)))
+    fin = lambda ok, m: (a.say('Done' if ok else m), a.live('storage') and a.again())
+    item('Package cache', 'Downloaded installers', ['/var/cache/apt/archives'], 'Clean', lambda: admin('clean', 'apt', done=fin), None); item('Trash', None, [tr], 'Empty', lambda: bg(lambda: out('gio', 'trash', '--empty', t=60), lambda r: fin(True, '')), 'Empty the trash?'); item('Old logs', 'Older than 7 days', ['/var/log'], 'Clean', lambda: admin('clean', 'logs', done=fin), None)
+    dr = []
+    for d in json.loads(text('lsblk', '-J', '-b', '-o', 'NAME,PATH,LABEL,SIZE,FSTYPE,MOUNTPOINT,RM,HOTPLUG,TYPE') or '{"blockdevices":[]}')['blockdevices']:
+        for p in d.get('children') or [d]:
+            if not p.get('fstype') or p['fstype'] in ('swap', 'crypto_LUKS') or p.get('mountpoint') == '/boot/efi': continue
+            m = p.get('mountpoint'); us = p.get('hotplug') or d.get('hotplug'); free = size(shutil.disk_usage(m).free) + ' free' if m and os.access(m, os.R_OK) else 'Not open'
+            act = [button('Eject', lambda p=p: bg(lambda: out('udisksctl', 'unmount', '-b', p['path']), lambda r: (a.say('Safe to remove' if r and r[0] == 0 else 'A program is still using it'), a.again())))] if us and m else []
+            dr.append(row(p.get('label') or ('devzOS' if m == '/' else p['name']), f"{p['path']}, {p['fstype']}, {size(p['size'])}", label(free, 'dim'), *act, g='usb' if us else 'disk'))
+    return [top, H('Free up space'), card(*rows), H('Drives'), card(*dr)]
+
+# ---------------------------------------------------------------- Printers, updates
+def printers(a):
+    if not shutil.which('lpstat'):
+        l = label('', 'dim')
+        def go(): b.set_sensitive(False); a.say('Installing...', 600); admin('printing', done=lambda ok, m: (a.say('Printing is ready' if ok else m), a.live('printers') and a.again()), line=l.set_text)
+        b = button('Install', go, 'go'); return [card(row('Printing is not installed', 'devzOS stays light until you need it. This downloads about 100 MB.', b, g='printer')), l]
+    d = text('lpstat', '-d').split(': ')[-1]; ps = [l.split()[1] for l in lines(text('lpstat', '-p')) if l.startswith('printer')]
+    return [card(*[row(p.replace('_', ' '), 'Ready, default' if p == d else 'Ready', *([] if p == d else [button('Make default', lambda p=p: (out('lpoptions', '-d', p), a.again()))]), g='printer') for p in ps] or [row('No printer yet', 'Turn the printer on, then add it', g='printer')]), card(row('Add or change printers', None, button('Open', lambda: spawn('system-config-printer'), 'go')))]
+def updates(a):
+    hd, hs, ch, up, lst, log = label('Looking...', 'h3'), label('', 'dim'), button('Check again', lambda: check()), button('Update all', lambda: go(), 'go'), card(), label('', 'dim', 'mono'); up.set_sensitive(False); log.set_no_show_all(True); logt = lambda t: (log.set_text(t), log.set_visible(bool(t)))
+    h = cls(box(False, 14, badge('refresh', '#2c8a55', 24), box(True, 0, hd, hs, valign=Gtk.Align.CENTER)), 'rw'); h.pack_end(up, False, False, 0); h.pack_end(ch, False, False, 0)
+    def show():
+        def w():
+            t = text('apt-get', '-s', '-o', 'Debug::NoLocking=1', 'dist-upgrade', t=60); r = [(m[1], m[2], 'security' in m[3].lower()) for m in re.finditer(r'^Inst (\S+)(?: \[[^\]]*\])? \((\S+) ([^)]*)\)', t, re.M)]; sz = {}
+            if r:
+                for b in text('apt-cache', 'show', *[f'{n}={v}' for n, v, _ in r], t=30).split('\n\n'): p, s = re.search(r'^Package: (\S+)', b, re.M), re.search(r'^Size: (\d+)', b, re.M); p and s and sz.__setitem__(p[1], int(s[1]))
+            f = '/var/lib/apt/periodic/update-success-stamp'; f = f if os.path.exists(f) else '/var/lib/apt/lists'; return r, sz, os.path.getmtime(f)
+        def d(x):
+            if not x or not a.live('updates'): return
+            r, sz, tm = x; n = len(r); hd.set_text(f"{n} update{'s' if n != 1 else ''} ready" if n else 'Everything is up to date'); hs.set_text((f'{size(sum(sz.values()))}, l' if n else 'L') + 'ast checked ' + time.strftime('%d %b, %H:%M', time.localtime(tm))); up.set_sensitive(n > 0)
+            refill(lst, [row(p, v, cls(label('Security' if s else 'Fixes', valign=Gtk.Align.CENTER), 'tag', 'warn' if s else 'info'), label(size(sz.get(p.split(':')[0], 0)), 'dim')) for p, v, s in sorted(r, key=lambda q: (not q[2], q[0]))[:60]]); lst.set_visible(n > 0)
+        bg(w, d)
+    def check(): ch.set_sensitive(False); hd.set_text('Checking...'); admin('refresh', done=lambda ok, m: (ch.set_sensitive(True), logt(''), ok or a.say(m), show()), line=logt)
+    def go(): up.set_sensitive(False); ch.set_sensitive(False); hd.set_text('Updating... keep the computer on'); admin('upgrade', done=lambda ok, m: (ch.set_sensitive(True), logt(''), a.say(('Updated' + ('. Restart the computer to finish.' if os.path.exists('/run/reboot-required') else '')) if ok else m, 10), show()), line=logt)
+    show(); auto = 'Unattended-Upgrade "1"' in rd('/etc/apt/apt.conf.d/20auto-upgrades'); s = switch(auto, lambda v: admin('autoupdate', 'on' if v else 'off', done=lambda ok, m: (ok or s.quiet(not v), a.say('Changed' if ok else m))))
+    return [card(h), log, lst, H('Options'), card(row('Install security updates automatically', 'Uses the internet once a day', s), row('Sources', 'Debian 13 stable and its security updates'))]
+
+# ---------------------------------------------------------------- Security, about
+def security(a):
+    f = (rd('/etc/devzos/firewall') or 'off 0 0 0').split(); st = {'on': f[0], 'web': f[1], 'db': f[2], 'ssh': f[3]}; ws = {}
+    def ch(k, v):
+        n = {**st, k: ('on' if v else 'off') if k == 'on' else str(int(v))}
+        if n['on'] == 'on' and n['ssh'] == '0' and os.path.exists('/run/sshd.pid') and (k in ('on', 'ssh')) and a.ask('Block SSH?', go='Block', text='SSH is running on this computer. Other computers will not be able to connect any more.', red=True) is None: return ws[k].quiet(not v)
+        admin('firewall', n['on'], n['web'], n['db'], n['ssh'], done=lambda ok, m: (st.update(n) if ok else ws[k].quiet(not v), a.say('Changed' if ok else m)))
+    for k in st: ws[k] = switch(st[k] in ('on', '1'), lambda v, k=k: ch(k, v))
+    def clear():
+        if a.ask('Clear the history?', go='Clear', text='The list of recent files and the terminal history are deleted. The files stay.', red=True) is None: return
+        for p in ('~/.local/share/recently-used.xbel', '~/.bash_history'):
+            try: os.remove(os.path.expanduser(p))
+            except OSError: pass
+        a.say('History cleared')
+    enc = '"crypt"' in text('lsblk', '-J', '-o', 'TYPE'); m = [('0', 'Never'), ('5', '5 minutes'), ('10', '10 minutes'), ('15', '15 minutes'), ('30', '30 minutes')]
+    return [H('Firewall'), card(row('Firewall', 'Blocks connections from outside', ws['on']), row('Allow web server on my network', 'Port 80 and 443, for phone testing', ws['web']), row('Allow MySQL on my network', 'Port 3306', ws['db']), row('Allow SSH', 'Port 22', ws['ssh'])), H('Lock'), card(row('Lock screen after', None, cb('lock_min', 15, m, 'lock'))), H('Privacy'),
+        card(row('Remember recent files', None, sw('recent', 1, 'theme')), row('Clear history', 'Recent files and terminal commands', button('Clear', clear)), row('Disk encryption', 'Chosen during install', cls(label('On' if enc else 'Off', valign=Gtk.Align.CENTER), 'tag', *(['good'] if enc else []))))]
+def about(a):
+    cpu = (re.search(r'model name\s*: (.*)', rd('/proc/cpuinfo')) or [0, 'Unknown'])[1]; cpu = re.sub(r'\(R\)|\(TM\)|CPU|@.*', '', cpu); mem = int(re.search(r'MemTotal:\s+(\d+)', rd('/proc/meminfo'))[1]) / 1048576; gpu = (re.search(r'(?:VGA|Display|3D)[^:]*: (.*?)(?: \(rev.*)?$', text('lspci'), re.M) or [0, 'Unknown'])[1]; gpu = re.sub(r'(\w+) .*\[(.*)\]', r'\1 \2', gpu.replace('Corporation ', ''))
+    this = [('Name', os.uname().nodename), ('Processor', f"{' '.join(cpu.split())}, {os.cpu_count()} cores"), ('Memory', f'{-(-mem // 1):.0f} GB'), ('Graphics', gpu), ('Disk', size(shutil.disk_usage('/').total)), ('Screen', (re.search(r'current (\d+ x \d+)', text('xrandr')) or [0, '?'])[1])]; system = [('Based on', 'Debian ' + rd('/etc/debian_version')), ('Kernel', os.uname().release), ('Init', 'systemd'), ('Window manager', 'IceWM')]
+    def ren():
+        v = a.ask('Rename computer', [('n', 'New name (small letters, numbers, -)', False, os.uname().nodename)], 'Rename'); v and admin('hostname', v['n'], done=lambda ok, m: (a.say('Renamed. Restart the computer to finish.' if ok else m), ok and a.live('about') and a.again()))
+    def copy(): Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text('\n'.join(f'{k}: {v}' for k, v in [('devzOS', '1.0')] + this + system), -1); a.say('Copied')
+    w = Gtk.Label(); w.set_markup('<span size="25000" weight="bold">devz<span foreground="#5b9bff">OS</span></span>'); top = cls(box(False, 12, glyph('logo', 46), w), 'rw'); top.pack_end(box(True, 0, label('Version 1.0', xalign=1), label('Built on Debian 13', 'dim', xalign=1), valign=Gtk.Align.CENTER), False, False, 0)
+    ks = lambda l: cls(card(*[row(k, None, label(v, selectable=True)) for k, v in l]), 'slim'); return [card(top), H('This computer'), ks(this), H('System'), ks(system), box(False, 8, button('Copy details', copy, g='copy'), button('Licences', lambda: spawn('xdg-open', '/usr/share/common-licenses'), g='doc'), button('Rename computer', ren, g='edit'), margin_top=6)]
+
+App('devzos-settings', 'Settings', [('network', 'Network', 'wifi', network), ('bluetooth', 'Bluetooth', 'bluetooth', bluetooth), ('display', 'Display', 'display', display), ('sound', 'Sound', 'volume', sound), ('power', 'Power', 'power', power), ('appearance', 'Appearance', 'brush', appearance), ('taskbar', 'Taskbar', 'dock', taskbar), ('startmenu', 'Start menu', 'grid', startmenu), ('notifications', 'Notifications', 'bell', notifications), ('keyboard', 'Keyboard', 'keyboard', keyboard), ('mouse', 'Mouse and touchpad', 'mouse', mouse), ('users', 'Users', 'user', users), ('language', 'Date and language', 'clock', language), ('defaults', 'Default apps', 'star', defaults), ('startup', 'Startup', 'play', startup), ('storage', 'Storage', 'disk', storage), ('printers', 'Printers', 'printer', printers), ('updates', 'Updates', 'refresh', updates), ('security', 'Privacy and security', 'shield', security), ('about', 'About', 'info', about)]).run(sys.argv)

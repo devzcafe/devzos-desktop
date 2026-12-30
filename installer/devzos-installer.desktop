@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install devzOS
+Comment=Put devzOS on this computer
+Exec=devz-installer
+Icon=devzos-installer
+Categories=System;
+StartupWMClass=devzos-installer

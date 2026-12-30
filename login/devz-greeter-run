@@ -1,0 +1,4 @@
+#!/bin/sh
+# If our login screen cannot start, use the plain one, so nobody is locked out.
+/usr/libexec/devz-greeter && exit 0
+exec /usr/sbin/lightdm-gtk-greeter

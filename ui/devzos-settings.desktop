@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Wi-Fi, sound, display, look and more
+Exec=devz-settings %U
+Icon=devzos-settings
+Categories=System;Settings;
+Keywords=wifi;bluetooth;sound;display;theme;wallpaper;keyboard;mouse;users;updates;power;
+StartupWMClass=devzos-settings

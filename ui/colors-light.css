@@ -1,0 +1,27 @@
+/* devzOS light colours. Every other style file uses these names. */
+@define-color accent #2f6fed;
+@define-color accenthi mix(@accent,#ffffff,0.14);
+@define-color sel mix(@accent,@panel,0.8);
+@define-color desk #dde7f7;
+@define-color panel #f7f9fd;
+@define-color border #cdd7e8;
+@define-color field #ffffff;
+@define-color win #ffffff;
+@define-color card #f1f4fb;
+@define-color active #e1e8f5;
+@define-color btn #dfe6f2;
+@define-color hover #cdd7e8;
+@define-color line #b9c5da;
+@define-color sw #b4c0d4;
+@define-color fg #1a2233;
+@define-color fg2 #3c475c;
+@define-color dim #5b677e;
+@define-color dot #7a869d;
+@define-color faint #9aa5bb;
+@define-color link #2a62d0;
+@define-color focus #2f6fed;
+@define-color avatar #3a5fae;
+@define-color selfg #10182a;
+@define-color good #14754a;
+@define-color warn #8a5a00;
+@define-color bad #b3322a;

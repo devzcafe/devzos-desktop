@@ -1,0 +1,245 @@
+#!/usr/bin/python3 -I
+# devzOS Devz Corner: the local web server, sites, PHP, databases, tools and logs.
+import sys, re, glob, shutil, time, pwd
+from devzui import *
+V = '8.4'; HOME = os.path.expanduser('~'); W = HOME + '/htdocs'; ME = pwd.getpwuid(os.getuid()).pw_name; H = lambda t: label(t, 'h2'); lines = lambda t: [l for l in t.split('\n') if l.strip()]
+size = lambda b: f'{b / 1e9:.1f} GB' if b > 1e9 else f'{b / 1e6:.1f} MB' if b > 1e5 else f'{b / 1e3:.0f} KB'
+SV = [('apache2', 'Apache', '2.4', 'server', '#a8456b', 'Port 80', '/etc/apache2/apache2.conf', 'error'), ('mariadb', 'MySQL', 'MariaDB 11.8', 'db', '#1c6fb8', 'Port 3306', '/etc/mysql/mariadb.conf.d/50-server.cnf', 'mysql'), (f'php{V}-fpm', 'PHP-FPM', V, 'code', '#7463d8', 'Socket', f'/etc/php/{V}/fpm/php.ini', 'php'), ('redis-server', 'Redis', '8.0', 'layers', '#c0412f', 'Port 6379', '/etc/redis/redis.conf', None), ('postgresql', 'PostgreSQL', '17', 'db', '#44526f', 'Port 5432', '/etc/postgresql/17/main/postgresql.conf', None)]
+def state():
+    t = text('systemctl', 'show', '-p', 'Id,ActiveState,MemoryCurrent,LoadState,UnitFileState', *[s[0] for s in SV]); r = {}
+    for b in t.split('\n\n'): d = dict(l.split('=', 1) for l in lines(b) if '=' in l); d.get('LoadState') == 'loaded' and r.__setitem__(d['Id'][:-8], (d['ActiveState'] == 'active', int(d['MemoryCurrent']) if d['MemoryCurrent'].isdigit() else 0, d['UnitFileState'] == 'enabled'))
+    return r
+dev = lambda *a, done=None: admin('dev', *a, done=done)
+opn = lambda x: spawn('xdg-open', x)
+def edit(f): spawn('code', f) if shutil.which('code') else opn(f)
+def term(d=HOME, cmd=None): spawn('devz-terminal', f'--working-directory={d}', *([f'--command={cmd}'] if cmd else []))
+
+KIT = lambda: os.path.exists('/etc/devzos/devkit')
+def overview(a):
+    core = SV[:3] if KIT() else SV[3:]
+    have_ = []; sub = label('...', 'dim'); g = box(True, 12); chk = [None]
+    def act(u, v): a.say('Working...', 20); dev('server', u, v, done=lambda ok, m: (a.say({'start': 'Started', 'stop': 'Stopped', 'restart': 'Restarted'}[v] if ok else m), load()))
+    def every(v):
+        l = [s[0] for s in core if s[0] in have_]; a.say('Working...', 30)
+        def nxt(ok=True, m=''): dev('server', l.pop(0), v, done=nxt) if ok and l else (a.say('Done' if ok else m), load())
+        nxt()
+    def load():
+        def d(r):
+            if r is None or not a.live('overview'): return
+            have_[:] = list(r); up = [r[s[0]][0] for s in core if s[0] in r]; sub.set_text('Everything is running' if all(up) else 'Everything is stopped' if not any(up) else 'Some servers are stopped'); cs = []
+            for u, n, ver, gl, col, port, cf, lg in SV:
+                if u not in r or (SV.index((u, n, ver, gl, col, port, cf, lg)) < 3 and not KIT()): continue
+                on_, mem, _ = r[u]; t = cls(box(False, 12, badge(gl, col, 22), box(True, 0, label(n, 'h3'), label(ver, 'dim'))), 'x'); t.pack_end(switch(on_, lambda v, u=u: act(u, 'start' if v else 'stop')), False, False, 0)
+                m = box(False, 10, cls(label('Running' if on_ else 'Stopped'), 'tag', *(['good'] if on_ else [])), label(port, 'dim')); m.pack_end(label(size(mem) if on_ and mem else '', 'dim'), False, False, 0)
+                b = box(False, 6, button('Restart', lambda u=u: act(u, 'restart'), g='restart') if on_ else button('Start', lambda u=u: act(u, 'start'), 'go', g='play'), button('Config', lambda c=cf: edit(c)), *([button('Logs', lambda l=lg: (logs.__setattr__('want', l), a.show('logs')))] if lg else [])); cs.append(card(box(True, 12, t, m, b, margin=16)))
+            refill(g, [grid(cs)]); chk[0].quiet(all(r.get(s[0], (0, 0, 0))[2] for s in core))
+        bg(state, d)
+    chk[0] = switch(False, lambda v: dev('boot', 'on' if v else 'off', done=a.told('Changed'))); load(); a.every(5, load)
+    if not KIT(): return ['Servers', head(button('Stop all', lambda: every('stop'), g='stop'), button('Restart all', lambda: every('restart'), 'go', g='refresh')), sub, g]
+    q = box(False, 8, button('localhost', lambda: opn('http://localhost/'), g='globe'), *([button('phpMyAdmin', lambda: opn('http://localhost/phpmyadmin/'), g='db')] if os.path.isdir('/usr/share/phpmyadmin') else []), *([button('VS Code', lambda: spawn('code', W), g='code')] if shutil.which('code') else []), button('Terminal', lambda: term(W), g='terminal'), button('htdocs', lambda: opn(W), g='folder'), button('New site', lambda: newsite(a), g='plus')); qt = box(False, 0, label('Quick open')); qt.pack_end(label(f'Web root: {W}', 'dim'), False, False, 0)
+    return ['Local server', head(button('Stop all', lambda: every('stop'), g='stop'), button('Restart all', lambda: every('restart'), 'go', g='refresh')), sub, g, card(box(True, 12, qt, q, margin=16)), card(row('Start servers with the computer', 'Apache, MySQL and PHP-FPM start with devzOS', chk[0]))]
+
+def netcard(): return card(row('No internet', 'These tools are downloaded when you choose them. Connect first.', button('Network', lambda: spawn('devz-settings', 'network')), g='nowifi'))
+def after(a, ids, ok, m):
+    a.say('Ready. Open a new terminal tab to use it.' if ok else m, 9)
+    if 'devkit' in ids: spawn('pkill', '-HUP', '-x', 'devz-shell')
+    want = pages()
+    if [p[0] for p in want] != [p[0] for p in a.pages]: c = a.cur; a.pages = want; a.build(); a.show(c)
+def env(a):
+    P, C = profiles(), catalog(); hold = box(True, 12); net = box(True, 0)
+    def tile(k, h):
+        p = P[k]; t = [i for i in p['on'] if not (heavy(C, i) and not is_ready(C, i, h))]; n = sum(is_ready(C, i, h) for i in t); b = Gtk.EventBox(); st = cls(label('Ready' if n == len(t) else f'{n} of {len(t)} ready' if n else 'Not set up', valign=Gtk.Align.CENTER), 'tag', *(['good'] if n == len(t) else []))
+        top = cls(box(False, 12, badge(p['Glyph'], p['Colour'], 24)), 'x'); top.pack_start(box(True, 0, label(p['Name'], 'h3'), label(p['Text'], 'dim', max_width_chars=26), valign=Gtk.Align.CENTER), True, True, 0)
+        w = label(', '.join(C[i]['Name'] for i in p['on']), 'dim'); w.set_line_wrap(True); w.set_lines(2); w.set_max_width_chars(30); w.set_size_request(-1, 38); w.set_yalign(0); f = box(False, 8, st); f.pack_end(button('Open' if n == len(t) else 'Set up', lambda: envpage(a, k), *([] if n == len(t) else ['go'])), False, False, 0); b.add(card(box(True, 10, top, w, f, margin=16))); b.connect('button-release-event', lambda *_: envpage(a, k)); return b
+    bg(have, lambda h: a.live('env') and refill(hold, [grid([tile(k, h) for k in P])])); bg(online, lambda ok: a.live('env') and refill(net, [] if ok else [netcard()]))
+    return ['Environments', label('What do you build? Choose one or more. Nothing is on this computer until you ask for it.', 'dim'), net, hold]
+def envpage(a, k):
+    C = catalog(); p = profiles()[k]
+    def draw(h):
+        if h is None or not a.live('env'): return
+        ids = with_needs(C, p['on']) + [i for i in p['more']]; ids = list(dict.fromkeys(ids)); pick_ = set(Job.busy) if Job.busy else set(choice(C, p, h)); ids += [i for i in pick_ if i not in ids]; ck, slot = {}, {}; go = button('...', lambda: install(), 'go'); q = [False]
+        def total():
+            l = with_needs(C, [i for i in ids if i in pick_]); l = [i for i in l if not is_ready(C, i, h)]; mb = sum(int(C[i].get('Size', 5)) for i in l); go.get_child().get_children()[0].set_text(f"Install {len(l)}, about {f'{mb / 1000:.1f} GB' if mb > 999 else f'{mb} MB'}" if l else 'Nothing chosen') if not Job.busy else go.get_child().get_children()[0].set_text('Installing...'); go.set_sensitive(bool(l) and not Job.busy); return l
+        def tog(i, v):
+            if q[0]: return
+            q[0] = True; (pick_.add if v else pick_.discard)(i)
+            for x in ids:
+                if v and x in with_needs(C, [i]) and not is_ready(C, x, h): pick_.add(x)
+                if not v and i in with_needs(C, [x]): pick_.discard(x)
+            for x, c in ck.items(): c.set_active(x in pick_)
+            q[0] = False; total()
+        def state(i):
+            if i in Job.busy: f, w = Job.busy[i]; return [label(f'{w}, {int(f * 100)}%' if 'MB' not in w else w, 'dim')]
+            if is_ready(C, i, h): return [cls(label('Ready', valign=Gtk.Align.CENTER), 'tag', 'good')]
+            return [label(f"{C[i].get('Size', 5)} MB", 'dim')]
+        def line(i):
+            c = C[i]; rd = is_ready(C, i, h); r = cls(Gtk.Box(spacing=14), 'rw'); k_ = Gtk.CheckButton(active=rd or i in pick_, sensitive=not rd and not Job.busy, valign=Gtk.Align.CENTER)
+            if not rd: ck[i] = k_; k_.connect('toggled', lambda w: tog(i, w.get_active()))
+            sub = c['Text'] + (f". Wants {c['Ram']} GB of memory, this computer has {memory()}" if heavy(C, i) else ''); t = label(sub, 'dim'); r.pack_start(k_, False, False, 0); r.pack_start(badge(c['Glyph'], c['Colour'], 20), False, False, 0); r.pack_start(box(True, 1, label(c['Name']), t, valign=Gtk.Align.CENTER), True, True, 0); slot[i] = box(False, 0, *state(i)); r.pack_end(slot[i], False, False, 0); r.set_tooltip_text(c.get('About') or c['Text']); return r
+        def install():
+            l = total()
+            if Job.busy: return a.say('Please wait until the other programs are ready')
+            for i in l:
+                if C[i].get('Terms') and a.ask(C[i]['Name'], go='Agree', text=C[i]['Terms']) is None: return
+            def ready(ok):
+                if not ok: return a.say('No internet. Connect first, then try again.')
+                Job.many('install', l, lambda ok, m: (after(a, l, ok, m), a.live('env') and a.sc_env == k and envpage(a, k))); envpage(a, k)
+            go.set_sensitive(False); bg(online, ready)
+        def tick():
+            for i, s in slot.items(): refill(s, state(i))
+        def build(_):
+            top = cls(box(False, 18, badge(p['Glyph'], p['Colour'], 44)), 'x'); top.pack_start(box(True, 2, label(p['Name'], 'h1'), label(p['Text'], 'dim'), valign=Gtk.Align.CENTER), True, True, 0); top.pack_end(go, False, False, 0); go.set_valign(Gtk.Align.CENTER); bk = button('Back', lambda: a.show('env'), 'flat'); bk.set_halign(Gtk.Align.START); m = [i for i in ids if i in p['more']]
+            return [bk, top, card(*[line(i) for i in ids if i not in m]), *([label('Also useful', 'h2'), card(*[line(i) for i in m])] if m else []), label('Tools in your home folder need no administrator. The others ask for your password once. To remove one, open Software.', 'dim')]
+        a.custom(build); a.sc_env = k; total(); Job.see[:] = [tick]; a.leave.append(lambda: (Job.see.clear(), setattr(a, 'sc_env', None)))
+    bg(have, draw)
+
+NAME = re.compile(r'[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?')
+def kind(d): return 'Laravel' if os.path.exists(d + '/artisan') else 'WordPress' if os.path.exists(d + '/wp-login.php') else 'PHP' if glob.glob(d + '/*.php') else 'Static' if os.path.exists(d + '/index.html') else 'Folder'
+def folders(): return sorted(n for n in os.listdir(W) if os.path.isdir(f'{W}/{n}')) if os.path.isdir(W) else []
+def known():
+    try: return set(re.findall(r'ServerName (\S+)\.test', open('/etc/apache2/sites-available/devzos-sites.conf').read()))
+    except OSError: return set()
+def sites(a):
+    fs = folders(); good = [f for f in fs if NAME.fullmatch(f)]; hold = box(True, 0); I = lambda g, fn, tip: (lambda b: (b.set_tooltip_text(tip), b)[1])(button('', fn, 'ic', g=g))
+    def one(f):
+        ok, on_ = f in good, f in known(); st = box(False, 0, cls(label('On' if on_ else 'Off' if ok else 'Rename', valign=Gtk.Align.CENTER), 'tag', *(['good'] if on_ else [] if ok else ['warn'])))
+        return [box(False, 10, glyph('globe', 17), label(f'{f}.test' if ok else f)), label(f"htdocs/{f}{'/public' if os.path.isdir(f'{W}/{f}/public') else ''}" if ok else 'Use only small letters, numbers and - in the name', 'dim'), kind(f'{W}/{f}'), V, st, box(False, 2, I('globe', lambda: opn(f'http://{f}.test/'), 'Open in the browser'), I('code', lambda: edit(f'{W}/{f}'), 'Open the code'), I('terminal', lambda: term(f'{W}/{f}'), 'Terminal here')) if ok else label('')]
+    def fill(): refill(hold, [table(['Address', 'Folder', 'Type', 'PHP', 'Status', ''], [one(f) for f in fs], wide=1) if fs else card(row('No sites yet', 'Make your first one with New site'))])
+    fill()
+    if set(good) != known(): dev('sync', done=lambda ok, m: (ok or a.say(m), a.live('sites') and fill()))
+    return [head(button('New site', lambda: newsite(a), 'go', g='plus')), label('Each folder gets its own .test address', 'dim'), hold, card(row('Drop a project folder into htdocs and it appears here.', None, button('Open htdocs', lambda: opn(W)), g='info'))]
+def newsite(a):
+    d = cls(Gtk.Dialog(transient_for=a.win, modal=True, title='New site'), 'devz', 'dlg'); d.set_default_size(620, -1); k = ['php']; e = latin(Gtk.Entry(placeholder_text='shop', activates_default=True)); u = latin(Gtk.Entry(placeholder_text='https://github.com/you/project.git', activates_default=True)); ul = label('Address of the repository'); ad = label('http://....test', 'mono', 'dim'); db, gt = switch(True, lambda v: None), switch(bool(shutil.which('git')), lambda v: None); er = label('', 'bad', wrap=True)
+    items = [('php', 'Plain PHP', 'Empty', badge('code', '#7463d8')), ('wp', 'WordPress', 'Latest, 28 MB', badge('doc', '#1c6fb8'))] + ([('laravel', 'Laravel', 'Composer', badge('layers', '#c0412f'))] if shutil.which('composer') else []) + ([('git', 'Clone', 'From Git', badge('git', '#44526f'))] if shutil.which('git') else [])
+    def ch(v): k[0] = v; u.set_visible(v == 'git'); ul.set_visible(v == 'git')
+    e.connect('changed', lambda *_: ad.set_text(f'http://{e.get_text() or "..."}.test')); ok = button('Create site', lambda: d.response(1), 'go'); foot = box(False, 8, ad); foot.pack_end(ok, False, False, 0); foot.pack_end(button('Cancel', lambda: d.response(0)), False, False, 0)
+    d.get_content_area().add(box(True, 10, label('New site', 'h3'), picks(items, 'php', ch), label('Site name'), e, ul, u, box(False, 10, db, label('Make a database'), gt, label('Start a Git repository')), er, foot, margin=20)); ok.set_can_default(True); ok.grab_default(); er.set_no_show_all(True); er.connect('notify::label', lambda *_: er.set_visible(bool(er.get_text()))); ul.set_no_show_all(True); u.set_no_show_all(True); d.show_all(); ch('php'); e.grab_focus()
+    while d.run() == 1:
+        n = e.get_text().strip(); r = u.get_text().strip(); er.set_text('Use small letters, numbers and -' if not NAME.fullmatch(n) else 'This name is already used' if os.path.exists(f'{W}/{n}') else 'Type a full address (https:// or git@)' if k[0] == 'git' and not re.match(r'(https://|git@)[^\s]+$', r) else '')
+        if not er.get_text(): break
+    else: return d.destroy()
+    kd, mk, gi_ = k[0], db.get_active(), gt.get_active(); d.destroy(); a.say(f'Making {n}.test...', 600); t = f'{W}/{n}'
+    def work():
+        dbn = n.replace('-', '_') + '_db'
+        if kd == 'laravel': r_ = out('composer', 'create-project', '--no-interaction', 'laravel/laravel', t, t=900)
+        elif kd == 'git': r_ = out('git', 'clone', '--', r, t, t=900)
+        elif kd == 'wp':
+            import urllib.request, tarfile, tempfile, hashlib
+            f = tempfile.NamedTemporaryFile(suffix='.tar.gz'); f.write(urllib.request.urlopen('https://wordpress.org/latest.tar.gz', timeout=300).read()); f.flush(); want = urllib.request.urlopen('https://wordpress.org/latest.tar.gz.sha1', timeout=60).read().decode().strip()
+            if hashlib.sha1(open(f.name, 'rb').read()).hexdigest() != want: return False, 'The download was damaged'
+            tmp = tempfile.mkdtemp(dir=W, prefix='.new'); tarfile.open(f.name).extractall(tmp, filter='data'); os.rename(tmp + '/wordpress', t); os.rmdir(tmp); r_ = (0, '', '')
+        else: os.makedirs(t); open(t + '/index.php', 'w').write(f"<?php\n\necho '<h1>{n}.test works</h1>';\n"); r_ = (0, '', '')
+        if r_[0]: return False, (r_[2] or r_[1]).strip().split('\n')[-1][:160] or 'It could not be made'
+        if mk: sql(f'CREATE DATABASE IF NOT EXISTS `{dbn}` CHARACTER SET utf8mb4')
+        if gi_ and not os.path.isdir(t + '/.git'): out('git', 'init', '-q', t)
+        return True, f'{n}.test is ready' + (f', database {dbn}' if mk else '')
+    bg(work, lambda r: ((dev('sync', done=lambda ok, m: (a.say(r[1] if ok else m, 8), a.show('sites')))) if r and r[0] else a.say(r[1] if r else 'It could not be made. Is the internet on?', 10)))
+
+def php(a):
+    mods = sorted(os.path.basename(f)[:-4] for f in glob.glob(f'/etc/php/{V}/mods-available/*.ini')); on_ = {re.sub(r'^\d+-|\.ini$', '', os.path.basename(f)) for f in glob.glob(f'/etc/php/{V}/fpm/conf.d/*.ini')}; ini = {}
+    try: ini = dict(l.strip().split('=') for l in open(f'/etc/php/{V}/fpm/conf.d/99-devzos.ini') if '=' in l)
+    except OSError: pass
+    lim = [ini.get('memory_limit', '128M').rstrip('M'), ini.get('upload_max_filesize', '2M').rstrip('M'), ini.get('max_execution_time', '30')]; ws = {}
+    def sl(i, v): lim[i] = v; dev('limits', *lim, done=a.told('Changed'))
+    def ex(m, v): dev('ext', m, 'on' if v else 'off', done=lambda ok, t: (ok or ws[m].quiet(not v), a.say(f"{m} is {'on' if v else 'off'}" if ok else t)))
+    for m in mods: ws[m] = switch(m in on_, lambda v, m=m: ex(m, v))
+    opt = lambda i, l, u: combo([(x, f'{x} {u}') for x in dict.fromkeys([*l, lim[i]])], lim[i], lambda v: sl(i, v)); top = box(False, 12, badge('code', '#7463d8', 24), box(True, 0, label(f'PHP {V}', 'h3'), label((lambda n: f'{n} site uses this' if n == 1 else f'{n} sites use this')(len(folders())), 'dim'), valign=Gtk.Align.CENTER), margin=16); top.pack_end(button('PHP info', lambda: opn('http://localhost/?info')), False, False, 0); top.pack_end(button('php.ini', lambda: edit(f'/etc/php/{V}/fpm/php.ini')), False, False, 0)
+    main = [m for m in ('curl', 'gd', 'intl', 'mbstring', 'mysqli', 'pdo_mysql', 'zip', 'bcmath', 'redis', 'xdebug', 'imagick', 'opcache') if m in mods]; more = Gtk.Expander(label='All other extensions', margin_top=6); more.add(box(True, 0, grid([card(row(m, None, ws[m])) for m in mods if m not in main], 4, 10), margin_top=10))
+    return [card(top), H(f'Extensions for {V}'), grid([card(row(m, None, ws[m])) for m in main], 4, 10), H('Limits'), card(row('Memory limit', None, opt(0, ['128', '256', '512', '1024'], 'MB')), row('Upload size', None, opt(1, ['2', '16', '64', '128', '512'], 'MB')), row('Execution time', None, opt(2, ['30', '60', '120', '300'], 'seconds'))), more]
+
+def sql(q, db=None, batch=True): return out('mariadb', *(['-N', '-B'] if batch else []), *([db] if db else []), inp=q, t=120)
+BK = HOME + '/Backups/mysql'; UD = HOME + '/.config/systemd/user'
+def dump(n, f):
+    os.makedirs(os.path.dirname(f), exist_ok=True); r = subprocess.run(['mariadb-dump', '--single-transaction', '--routines', f'--result-file={f}', n], capture_output=True); return r.returncode == 0
+def databases(a):
+    lst = box(True, 0, card(row('...'))); pw = ''
+    try: pw = open(CONF + '/db-password').read().strip()
+    except OSError: pass
+    def load():
+        def w():
+            r = sql("SELECT s.schema_name, COUNT(t.table_name), COALESCE(SUM(t.data_length+t.index_length),0) FROM information_schema.schemata s LEFT JOIN information_schema.tables t ON t.table_schema=s.schema_name WHERE s.schema_name NOT IN ('mysql','information_schema','performance_schema','sys') GROUP BY 1 ORDER BY 1"); return r[0] == 0, [l.split('\t') for l in lines(r[1])]
+        def last(n): f = sorted(glob.glob(f'{BK}/{glob.escape(n)}-*.sql'), key=os.path.getmtime); return ('Today' if time.strftime('%F') == time.strftime('%F', time.localtime(os.path.getmtime(f[-1]))) else time.strftime('%d %b', time.localtime(os.path.getmtime(f[-1])))) + time.strftime(', %H:%M', time.localtime(os.path.getmtime(f[-1]))) if f else 'Never'
+        def d(r):
+            if not a.live('databases') or not r: return
+            I = lambda g, fn, tip: (lambda b: (b.set_tooltip_text(tip), b)[1])(button('', fn, 'ic', g=g)); pm = os.path.isdir('/usr/share/phpmyadmin')
+            refill(lst, [table(['Name', 'Tables', 'Size', 'Last backup', ''], [[box(False, 10, glyph('db', 17), label(n)), t, size(int(z)), last(n), box(False, 2, *([I('eye', lambda n=n: opn(f'http://localhost/phpmyadmin/index.php?route=/database/structure&db={n}'), 'Open in phpMyAdmin')] if pm else []), I('download', lambda n=n: exp(n), 'Save a copy'), I('trash', lambda n=n: drop(n), 'Delete'))] for n, t, z in r[1]])] if r[1] else [card(row('No databases yet' if r[0] else 'MySQL is stopped', None if r[0] else 'Start it in Overview'))])
+        bg(w, d)
+    def new():
+        v = a.ask('New database', [('n', 'Name', False, '')], 'Create')
+        if v: a.say('Use letters, numbers and _') if not re.fullmatch(r'\w{1,60}', v['n'], re.A) else bg(lambda: sql(f"CREATE DATABASE `{v['n']}` CHARACTER SET utf8mb4"), lambda r: (a.say('Created' if r and not r[0] else 'Not created: ' + (r[2].split(':', 1)[-1].strip() if r else '')), load()))
+    def drop(n):
+        v = a.ask(f'Delete {n}?', [('n', 'Type the name to delete it', False, '')], 'Delete', 'All its tables are deleted. This cannot be undone.', True)
+        if v: a.say('The name was not the same, nothing is deleted') if v['n'] != n else bg(lambda: sql(f'DROP DATABASE `{n}`'), lambda r: (a.say('Deleted' if r and not r[0] else 'Not deleted'), load()))
+    def exp(n): f = f'{BK}/{n}-{time.strftime("%Y%m%d-%H%M%S")}.sql'; bg(lambda: dump(n, f), lambda ok: (a.say(f'Saved in {f}' if ok else 'It could not be saved', 8), load()))
+    def imp():
+        f = Gtk.FileChooserDialog(title='Choose a .sql file', transient_for=a.win, action=Gtk.FileChooserAction.OPEN); f.add_buttons('Cancel', 0, 'Open', 1); q = f.run(); p = f.get_filename(); f.destroy()
+        if q != 1 or not p: return
+        v = a.ask('Import', [('n', 'Into which database (it is made if needed)', False, re.sub(r'\W|-\d{8}.*', '', os.path.basename(p).removesuffix('.sql')))], 'Import')
+        if not v: return
+        if not re.fullmatch(r'\w{1,60}', v['n'], re.A): return a.say('Use letters, numbers and _')
+        def w():
+            sql(f"CREATE DATABASE IF NOT EXISTS `{v['n']}` CHARACTER SET utf8mb4")
+            with open(p, 'rb') as h: r = subprocess.run(['mariadb', v['n']], stdin=h, capture_output=True); return r.returncode, r.stderr.decode(errors='replace')
+        a.say('Importing...', 600); bg(w, lambda r: (a.say('Imported' if r and not r[0] else 'Stopped: ' + (r[1].strip()[-140:] if r else ''), 8), load()))
+    def auto(v):
+        if v:
+            os.makedirs(UD, exist_ok=True); open(UD + '/devzos-db-backup.service', 'w').write('[Unit]\nDescription=devzOS database backup\n[Service]\nType=oneshot\nExecStart=/usr/bin/devz-devcenter --backup\n'); open(UD + '/devzos-db-backup.timer', 'w').write('[Unit]\nDescription=devzOS database backup each day\n[Timer]\nOnCalendar=*-*-* 14:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n'); out('systemctl', '--user', 'daemon-reload')
+        r = out('systemctl', '--user', 'enable' if v else 'disable', '--now', 'devzos-db-backup.timer'); a.say('Changed' if r[0] == 0 else 'Not changed')
+    def copy(t): Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(t, -1); a.say('Copied', 2)
+    cr = lambda k, v, sh=None: row(k, None, label(sh or v, 'mono'), button('', lambda: copy(v), 'flat', g='copy')); conn = cls(card(row('Connection'), cr('Host', '127.0.0.1'), cr('Port', '3306'), cr('User', ME), cr('Password', pw, '•' * 8)), 'slim')
+    bk = card(row('Automatic backup', 'Every day at 14:00', switch(out('systemctl', '--user', 'is-enabled', 'devzos-db-backup.timer')[0] == 0, auto)), row('Keeps the last 7 copies', '~/Backups/mysql', button('Back up now', lambda: bg(backup_all, lambda n: (a.say(f'{n} databases saved' if n is not None else 'It could not be saved'), load())), g='download'))); bk.set_valign(Gtk.Align.START); load()
+    return [head(button('Import', imp, g='download'), button('New database', new, 'go', g='plus')), label('MariaDB 11.8, compatible with MySQL', 'dim'), lst, grid([conn, bk], 2)]
+def backup_all():
+    ok = 0
+    for n in lines(sql("SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN ('mysql','information_schema','performance_schema','sys')")[1]):
+        ok += dump(n, f'{BK}/{n}-{time.strftime("%Y%m%d-%H%M%S")}.sql'); [os.remove(f) for f in sorted(f for f in glob.glob(f'{BK}/{glob.escape(n)}-*.sql') if re.fullmatch(re.escape(n) + r'-\d{8}-\d{6}\.sql', os.path.basename(f)))[:-7]]
+    return ok
+
+def tools(a):
+    C = catalog(); ids = [i for i in ('git', 'composer', 'code', 'nodejs', 'phpmyadmin', 'zsh', 'docker', 'redis') if i in C]; g = box(True, 0); slots = {}
+    ver = {'git': ('git', '--version'), 'composer': ('composer', '--version', '--no-ansi'), 'nodejs': ('sh', '-c', 'ls -d ~/.nvm/versions/node/v* | tail -1'), 'code': ('code', '--version'), 'docker': ('docker', '--version'), 'zsh': ('zsh', '--version')}
+    def get(i): Job.busy and a.say('Please wait until the other program is ready') or Job.run('install', i, lambda ok, m: (a.say(f"{C[i]['Name']} is ready" if ok else m, 8), a.live('tools') and load()))
+    def load():
+        def d(h):
+            cs = []; slots.clear()
+            for i in ids:
+                c = C[i]; ok = is_ready(C, i, h); v = label(c['Text'], 'dim'); slots[i] = box(False, 0, cls(label('Ready', valign=Gtk.Align.CENTER), 'tag', 'good') if ok else button('Install', lambda i=i: get(i))); r = cls(box(False, 12, badge(c['Glyph'], c['Colour'], 22), box(True, 0, label(c['Name']), v, valign=Gtk.Align.CENTER)), 'rw'); r.pack_end(slots[i], False, False, 0); cs.append(card(r))
+                if ok and i in ver: bg(lambda i=i: re.search(r'\d+\.\d+(\.\d+)?', text(*ver[i])), lambda m, v=v: m and v.set_text(m[0]))
+            refill(g, [grid(cs)])
+        bg(have, d)
+    def tick(): [refill(slots[i], [label(f'{w}, {int(f * 100)}%', 'dim')]) for i, (f, w) in Job.busy.items() if i in slots]
+    Job.see[:] = [tick]; load(); r = [label('Installed from Software, updated with devzOS', 'dim'), g]
+    if shutil.which('git'):
+        def ge(k): e = Gtk.Entry(text=text('git', 'config', '--global', k), valign=Gtk.Align.CENTER); e.set_size_request(260, -1); e.connect('changed', lambda *_: later(k, lambda: out('git', 'config', '--global', k, e.get_text()), 700)); return e
+        kf = HOME + '/.ssh/id_ed25519'
+        def copy():
+            if not os.path.exists(kf + '.pub'): return a.say('Make a key first')
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(open(kf + '.pub').read(), -1); a.say('Copied. Paste it in GitHub or GitLab, SSH keys.')
+        def new():
+            if os.path.exists(kf): return a.say('You already have a key. It is not replaced, so nothing stops working.')
+            os.makedirs(HOME + '/.ssh', mode=0o700, exist_ok=True); r = out('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', kf, '-C', f'{ME}@{os.uname().nodename}'); a.say('Key made. Now copy the public key.' if r[0] == 0 else 'It could not be made')
+        r += [H('Git identity'), card(row('Name', None, ge('user.name')), row('Email', None, ge('user.email')), row('SSH key', 'Used for GitHub and GitLab', button('Copy public key', copy, g='copy'), button('New key', new)))]
+    return r
+
+def logs(a):
+    K = [('other', 'Site visits'), ('access', 'localhost visits'), ('error', 'Apache errors'), ('php', 'PHP'), ('mysql', 'MySQL')]; cur = [getattr(logs, 'want', None) or 'other']; logs.want = None; f = latin(Gtk.Entry(placeholder_text='Filter')); b = box(True, 12); raw = ['']
+    def draw():
+        q = f.get_text().lower(); ls = [l for l in lines(raw[0]) if q in l.lower()][-120:][::-1]; rows = []; web = cur[0] in ('other', 'access'); bad = None
+        for l in ls:
+            m = web and re.match(r'(?:(\S+):\d+ )?\S+ \S+ \S+ \[[^:]+:([\d:]+)[^\]]*\] "(\S+) (\S+)[^"]*" (\d{3})', l)
+            if m: rows.append([m[2], m[3], label(m[5], 'mono', f'p{min(int(m[5][0]), 4)}00'), (m[1] or '') + m[4]]); bad = bad or (m[5][0] == '5' and f'{m[5]} on {(m[1] or "") + m[4]}')
+            else: rows.append([label(l, 'mono', selectable=True)])
+        full = [r for r in rows if len(r) == 4]; w = [table(['Time', 'Method', 'Status', 'Path'], full, True, 3)] if web and full else [cls(card(*[cls(box(False, 0, r[0]), 'rw') for r in rows]), 'slim')] if rows and not web else [card(row('Nothing here yet'))]
+        if bad: w.append(card(row(bad, 'The reason is in Apache errors', button('Show', lambda: c.set_active_id('error')), g='info')))
+        refill(b, w)
+    def load(): bg(lambda: out('pkexec', '/usr/libexec/devz-admin', 'dev', 'log', cur[0]), lambda r: r and a.live('logs') and r[1] != raw[0] and (raw.__setitem__(0, r[1] if r[0] == 0 else r[2]), draw()))
+    f.connect('changed', lambda *_: later('f', draw, 200)); c = combo(K, cur[0], lambda v: (cur.__setitem__(0, v), load())); load(); draw(); a.every(4, load); return [head(c, f), b]
+
+if '--backup' in sys.argv: n = backup_all(); print(n, 'databases saved'); sys.exit(0)
+class Dev(App):
+    def start(s, page):
+        page == 'new' and not KIT() and (page := 'env'); super().start('sites' if page == 'new' else page); page == 'new' and GLib.idle_add(lambda: (newsite(s), False)[1])
+def pages():
+    k = KIT(); sv = k or any(os.path.exists(f'/usr/lib/systemd/system/{u}.service') for u in ('postgresql', 'redis-server'))
+    return ([('overview', 'Overview', 'grid', overview)] if sv else []) + [('env', 'Environments', 'layers', env)] + ([('sites', 'Sites', 'globe', sites), ('php', 'PHP', 'code', php), ('databases', 'Databases', 'db', databases)] if k else []) + [('tools', 'Tools', 'sliders', tools)] + ([('logs', 'Logs', 'doc', logs)] if k else [])
+Dev('devzos-devcenter', 'Devz Corner', pages()).run(sys.argv)

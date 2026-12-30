@@ -1,0 +1,146 @@
+#!/usr/bin/python3 -I
+# devzOS installer, the part that works as administrator. Reads the plan as JSON from its input and prints STEP / PCT / LOG / WARN / FAIL lines.
+import sys, os, json, re, subprocess, shutil, glob, time, stat
+os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin', LC_ALL='C', DEBIAN_FRONTEND='noninteractive'); os.umask(0o022)
+P = json.load(sys.stdin); T = '/run/devzos-target'; TEST = None
+if len(sys.argv) == 3 and sys.argv[1] == '--test-src': TEST = sys.argv[2]
+SRC = TEST or '/run/live/rootfs/filesystem.squashfs'; UEFI = os.path.isdir('/sys/firmware/efi'); mounts = []; crypt = None
+def say(*a): print(*a, flush=True)
+def fail(m): say('FAIL', m.replace('\n', ' ')[:300]); clean(); sys.exit(1)
+def run(*a, inp=None, ok=False, t=1800):
+    say('LOG', '$ ' + ' '.join(a)); r = subprocess.run(a, input=inp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=t); [say('LOG', l) for l in r.stdout.split('\n') if l.strip()]
+    if r.returncode and not ok: fail(f'{a[0]}: ' + (r.stdout.strip().split('\n') or [''])[-1])
+    return r.stdout.strip() if not r.returncode else None
+def ch(*a, **k): return run('chroot', T, *a, **k)
+def put(f, t, mode=0o644):
+    f = T + f; os.makedirs(os.path.dirname(f), exist_ok=True); open(f, 'w').write(t); os.chmod(f, mode)
+def mount(*a): run('mount', *a); mounts.append(a[-1])
+def clean():
+    for m in reversed(mounts): subprocess.run(['umount', '-l', m], capture_output=True)
+    mounts.clear(); crypt and subprocess.run(['cryptsetup', 'close', crypt], capture_output=True)
+def step(n, p): say('STEP', n); say('PCT', p)
+uuid = lambda d: run('blkid', '-s', 'UUID', '-o', 'value', d); part = lambda d, n: d + ('p' if d[-1].isdigit() else '') + str(n)
+
+os.unshare(os.CLONE_NEWNS); subprocess.run(['mount', '--make-rprivate', '/'], check=True) # its mounts stay out of sight of the services, so the disk is free at the end
+# ---- check everything before touching the disk
+rx = {'user': r'[a-z][a-z0-9_-]{0,30}', 'host': r'[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?', 'tz': r'[A-Za-z0-9_+/-]+', 'lang': r'[a-z]{2}_[A-Z]{2}', 'kb': r'[a-z]{2}', 'name': r'[^:,"\\\n]{0,60}'}
+for k, r in rx.items():
+    if not re.fullmatch(r, str(P.get(k, ''))): fail(f'Wrong value: {k}')
+if not os.path.isfile('/usr/share/zoneinfo/' + P['tz']) or '..' in P['tz']: fail('Unknown time zone')
+if not P.get('password') or '\n' in P['password']: fail('The password is empty')
+if P['user'] in {l.split(':')[0] for l in open(SRC + '/etc/passwd')} and not TEST: fail('This user name is used by the system')
+if not os.path.isdir(SRC + '/usr/bin'): fail('The devzOS files were not found. Start from the devzOS USB drive')
+busy = set()
+for l in open('/proc/mounts'):
+    d = l.split()[0]
+    if d.startswith('/dev/'): busy.add(os.path.realpath(d))
+mode = P['mode']; disk = P.get('disk', '')
+def block(d):
+    if not re.fullmatch(r'/dev/[a-z0-9]+', d or '') or not os.path.exists(d) or not stat.S_ISBLK(os.stat(d).st_mode): fail(f'{d} is not a disk')
+    if TEST and not d.startswith('/dev/loop'): fail('A test may use only a loop device')
+    if any(b == d or (b.startswith(d) and mode != 'space' and (b[len(d):].isdigit() or b[len(d):][:1] == 'p')) for b in busy): fail(f'{d} is in use now')
+if mode not in ('erase', 'space', 'manual'): fail('Unknown choice for the disk')
+efi = root = home = swap = boot = None
+step(0, 1)
+if mode == 'erase':
+    block(disk); enc = bool(P.get('encrypt')); size = int(run('blockdev', '--getsize64', disk))
+    if size < 10e9: fail('The disk is too small. devzOS needs 10 GB')
+    if enc and len(P.get('phrase', '')) < 6: fail('The disk password is too short')
+    run('wipefs', '-a', disk); s = 'label: gpt\n' + ('size=512M, type=U, name=EFI\n' if UEFI else 'size=1M, type=21686148-6449-6E6F-744E-656564454649\n') + ('size=1G, type=L, name=boot\n' if enc else '') + 'type=L, name=devzOS\n'; run('sfdisk', '-q', '--wipe', 'always', disk, inp=s); run('udevadm', 'settle')
+    if UEFI: efi = part(disk, 1); run('mkfs.vfat', '-F32', '-n', 'EFI', efi)
+    if enc: boot = part(disk, 2); run('mkfs.ext4', '-qF', '-L', 'boot', boot)
+    root = part(disk, 3 if enc else 2)
+    if enc: say('LOG', '$ cryptsetup luksFormat'); r = subprocess.run(['cryptsetup', '-q', 'luksFormat', '--type', 'luks2', '--key-file', '-', root], input=P['phrase'].encode(), capture_output=True); r.returncode and fail('Encryption: ' + r.stderr.decode()); lk = root; crypt = 'devzos_crypt'; r = subprocess.run(['cryptsetup', 'open', '--key-file', '-', root, crypt], input=P['phrase'].encode(), capture_output=True); r.returncode and fail(r.stderr.decode()); root = '/dev/mapper/' + crypt
+elif mode == 'space':
+    block(disk); L = [l.rstrip(';').split(':') for l in run('parted', '-sm', disk, 'unit', 'MiB', 'print', 'free').split('\n')]; fr = [(float(x[3][:-3]), float(x[1][:-3])) for x in L if len(x) > 4 and x[4] == 'free']
+    if not fr or max(fr)[0] < 15000: fail('There is less than 15 GB of free space on this disk. Make a partition smaller in Windows first')
+    n0 = set(glob.glob(disk + '*')); ln, st = max(fr); have = [l.split() for l in run('lsblk', '-nrpo', 'NAME,PARTTYPE', disk).split('\n')]; efi = next((x[0] for x in have if len(x) > 1 and x[1] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'), None)
+    mk = UEFI and not efi; s = (f'start={int(st) + 1}MiB, size=512MiB, type=U\n' if mk else '') + f'start={int(st) + 1 + (512 if mk else 0)}MiB, size={int(ln) - 3 - (512 if mk else 0)}MiB, type=L\n'; run('sfdisk', '-q', '--append', '--no-reread', disk, inp=s); run('partx', '-u', disk, ok=True); run('udevadm', 'settle')
+    new = sorted(set(glob.glob(disk + '*')) - n0, key=lambda x: int(re.search(r'\d+$', x)[0]))
+    if len(new) != 1 + mk: fail('The new partition was not found')
+    if mk: efi = new[0]; run('mkfs.vfat', '-F32', efi)
+    root = new[-1]
+else:
+    root, efi, home, swap = P.get('root'), P.get('efi') or None, P.get('home') or None, P.get('swap') or None; ds = [d for d in (root, efi, home, swap) if d]
+    if not root or len(set(ds)) != len(ds): fail('Choose one different partition for each place')
+    [block(d) for d in ds]
+    if UEFI and not efi: fail('Choose the EFI partition (/boot/efi)')
+    disk = '/dev/' + run('lsblk', '-nro', 'PKNAME', root).split('\n')[0]
+    if efi and run('blkid', '-s', 'TYPE', '-o', 'value', efi, ok=True) != 'vfat': fail(f'{efi} is not an EFI partition (FAT32)')
+    if home and P.get('format_home'): run('mkfs.ext4', '-qF', '-L', 'home', home)
+    elif home and run('blkid', '-s', 'TYPE', '-o', 'value', home, ok=True) not in ('ext4', 'btrfs', 'xfs'): fail(f'{home} must be formatted first')
+    if swap: run('mkswap', swap)
+run('mkfs.ext4', '-qF', '-L', 'devzOS', root); os.makedirs(T, exist_ok=True); mount(root, T)
+for d, p in ((boot, '/boot'), (efi, '/boot/efi'), (home, '/home')):
+    if d: os.makedirs(T + p, exist_ok=True); mount(d, T + p)
+
+# ---- copy
+step(1, 5); p = subprocess.Popen(['rsync', '-aHAX', '--numeric-ids', '--info=progress2', '--no-inc-recursive', *(f'--exclude={x}' for x in ('/proc/*', '/sys/*', '/dev/*', '/run/*', '/tmp/*', '/mnt/*', '/media/*', '/lost+found', '/swapfile', '/boot/efi/*', '/var/cache/apt/archives/*.deb')), *(['--exclude=/home/*', '--exclude=/var/tmp/*', '--exclude=/var/lib/mysql/*'] if TEST else []), SRC + '/', T + '/'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT); buf = b''; last = -1
+while True:
+    b = os.read(p.stdout.fileno(), 4096)
+    if not b: break
+    buf = (buf + b)[-4000:]; m = re.findall(rb'(\d+)%', buf)
+    if m and int(m[-1]) != last: last = int(m[-1]); say('PCT', 5 + round(last * .6))
+if p.wait() not in (0, 24): fail('Copy: ' + buf.decode(errors='replace').strip().split('\n')[-1])
+
+# ---- settings of the new system
+step(2, 66)
+for d in ('proc', 'sys', 'dev', 'run', 'tmp', 'mnt', 'media'): os.makedirs(f'{T}/{d}', exist_ok=True)
+os.chmod(T + '/tmp', 0o1777)
+for a in (('--rbind', '--make-rslave', '/dev', T + '/dev'), ('-t', 'proc', 'proc', T + '/proc'), ('--rbind', '--make-rslave', '/sys', T + '/sys'), ('-t', 'tmpfs', 'tmpfs', T + '/run')): mount(*a)
+f = f'# devzOS\nUUID={uuid(root)} / ext4 noatime,errors=remount-ro 0 1\n'
+if boot: f += f'UUID={uuid(boot)} /boot ext4 noatime 0 2\n'
+if efi: f += f'UUID={uuid(efi)} /boot/efi vfat umask=0077 0 1\n'
+if home: f += f'UUID={uuid(home)} /home {run("blkid", "-s", "TYPE", "-o", "value", home)} noatime 0 2\n'
+if swap: f += f'UUID={uuid(swap)} none swap sw 0 0\n'
+elif shutil.disk_usage(T).free > 14e9: mem = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES'); mb = 4096 if mem > 3e9 else 2048; run('fallocate', '-l', f'{mb}M', T + '/swapfile'); os.chmod(T + '/swapfile', 0o600); run('mkswap', T + '/swapfile'); f += '/swapfile none swap sw 0 0\n'
+put('/etc/fstab', f)
+if crypt: put('/etc/crypttab', f'{crypt} UUID={uuid(lk)} none luks,discard\n')
+put('/etc/initramfs-tools/conf.d/resume', 'RESUME=none\n'); h = P['host']; put('/etc/hostname', h + '\n'); put('/etc/hosts', f'127.0.0.1\tlocalhost\n127.0.1.1\t{h}\n::1\tlocalhost ip6-localhost ip6-loopback\n')
+for x in ('/etc/localtime', '/etc/machine-id', '/var/lib/dbus/machine-id'): os.path.lexists(T + x) and os.remove(T + x)
+os.symlink('/usr/share/zoneinfo/' + P['tz'], T + '/etc/localtime'); put('/etc/timezone', P['tz'] + '\n'); put('/etc/machine-id', '')
+l = P['lang']; g = open(T + '/etc/locale.gen').read(); g = re.sub(rf'^# *({l}(\.UTF-8)? UTF-8)', r'\1', g, flags=re.M); g = re.sub(r'^# *(en_US\.UTF-8 UTF-8)', r'\1', g, flags=re.M); put('/etc/locale.gen', g); ch('locale-gen'); code = l + ('.UTF-8' if re.search(rf'^{l}\.UTF-8', g, re.M) else ''); put('/etc/default/locale', f'LANG={code}\n')
+put('/etc/default/keyboard', f'XKBMODEL="pc105"\nXKBLAYOUT="{P["kb"]}"\nXKBVARIANT=""\nXKBOPTIONS=""\nBACKSPACE="guess"\n')
+for x in glob.glob(T + '/etc/ssh/ssh_host_*') + glob.glob(T + '/etc/sudoers.d/*live*') + [T + '/etc/sudoers.d/devzos-build', T + '/usr/share/applications/devzos-installer.desktop', T + '/etc/xdg/autostart/devzos-installer.desktop', T + '/etc/lightdm/lightdm.conf.d/60-devzos-autologin.conf']: os.path.exists(x) and os.remove(x)
+if os.path.exists(T + '/usr/sbin/sshd'): put('/etc/systemd/system/devzos-sshkeys.service', '[Unit]\nDescription=New SSH keys for this computer\nConditionPathExists=!/etc/ssh/ssh_host_ed25519_key\nBefore=ssh.service\n[Service]\nType=oneshot\nExecStart=/usr/bin/ssh-keygen -A\n[Install]\nWantedBy=multi-user.target\n'); ch('systemctl', 'enable', '-q', 'devzos-sshkeys.service')
+put('/usr/sbin/policy-rc.d', '#!/bin/sh\nexit 101\n', 0o755); lv = [x for x in (ch('dpkg-query', '-W', '-f', '${Package} ', ok=True) or '').split() if x.startswith(('live-boot', 'live-config', 'live-tools'))]
+if lv: ch('apt-get', '-y', 'purge', *lv, ok=True)
+
+# ---- the account
+step(3, 70); u = P['user']; ch('useradd', '-m', '-s', '/bin/bash', '-c', P['name'], '-G', 'sudo,audio,video,plugdev,netdev,cdrom,dip', u); say('LOG', '$ chpasswd'); r = subprocess.run(['chroot', T, 'chpasswd'], input=f'{u}:{P["password"]}\n', text=True, capture_output=True); r.returncode and fail('The password was not accepted'); ch('passwd', '-l', 'root', ok=True); uid = ch('id', '-u', u)
+subprocess.run(['chroot', T, '/usr/libexec/devz-mkkeyring', u], input=P['password'], text=True, capture_output=True, timeout=60) # so passwords can be saved from the first login
+if P.get('autologin'): put('/etc/lightdm/lightdm.conf.d/60-devzos-autologin.conf', f'[Seat:*]\nautologin-user={u}\n')
+th = P.get('theme') if P.get('theme') in ('dark', 'light', 'auto') else 'dark'; bar = 'full' if P.get('bar') == 'full' else 'float'; put(f'/home/{u}/.config/devzos/settings.ini', f'[devzos]\ntheme={th}\nbar_style={bar}\n' + ('' if P.get('avro', True) else 'ibus_ready=1\n')); ch('chown', '-R', f'{u}:{u}', f'/home/{u}')
+
+# ---- the tools that were ticked
+tools = [t for t in P.get('tools', []) if re.fullmatch(r'[a-z0-9]+', t)]; step(4, 72)
+if tools:
+    if os.path.exists('/etc/resolv.conf'): os.path.lexists(T + '/etc/resolv.conf') and os.remove(T + '/etc/resolv.conf'); shutil.copy('/etc/resolv.conf', T + '/etc/resolv.conf')
+    user = ('/usr/sbin/runuser', '-u', u, '--', 'env', '-i', f'HOME=/home/{u}', f'USER={u}', 'LANG=C.UTF-8', 'PATH=/usr/bin:/bin:/usr/sbin:/sbin')
+    home = set(re.findall(r'(?m)^\[([a-z0-9]+)\]\n(?:(?!\[).*\n)*?User=yes', open(T + '/usr/share/devzos/software.conf').read()))
+    for i, t in enumerate(tools): # what belongs to the system as root, what belongs to the home folder as the new user
+        say('MSG', t)
+        for a in [('env', f'SUDO_UID={uid}', 'DEVZ_SETUP=1', '/usr/libexec/devz-admin', 'pkg', 'install', t)] + ([(*user, '/usr/libexec/devz-env', 'install', t)] if t in home else []):
+            p = subprocess.Popen(['chroot', T, *a], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace'); o = []
+            for l in p.stdout:
+                l = l.rstrip()
+                if l.startswith('PCT ') and re.fullmatch(r'[01]\.\d+', l.split()[1]): say('PCT', 72 + round(16 * (i + float(l.split()[1])) / len(tools)))
+                elif l and not re.match(r'(dl|pm)status', l): o.append(l)
+            [say('LOG', x) for x in o[-60:]]
+            if p.wait(): say('WARN', t, (o or [''])[-1]); break
+        say('PCT', 72 + round(16 * (i + 1) / len(tools)))
+    if P.get('servers') is False: ch('systemctl', 'disable', '-q', 'apache2', 'mariadb', 'php8.4-fpm', ok=True)
+    ch('apt-get', 'clean')
+os.remove(T + '/usr/sbin/policy-rc.d')
+
+# ---- start-up
+step(5, 90)
+if os.path.exists(T + '/usr/bin/os-prober'): put('/etc/default/grub.d/devzos-others.cfg', 'GRUB_DISABLE_OS_PROBER=false\n')
+if UEFI:
+    a = ['--target=x86_64-efi', '--efi-directory=/boot/efi', '--bootloader-id=devzOS']; ch('grub-install', *a, *(['--no-nvram'] if TEST else []))
+    if mode == 'erase': ch('grub-install', *a, '--no-nvram', '--force-extra-removable', ok=True)
+else: ch('grub-install', '--target=i386-pc', disk)
+say('PCT', 93); ch('update-initramfs', '-u', '-k', 'all'); say('PCT', 98); ch('update-grub')
+if uuid(root) not in open(T + '/boot/grub/grub.cfg').read() and not crypt: fail('The boot menu does not name the new disk')
+if not TEST: os.makedirs(T + '/var/log/installer', exist_ok=True)
+run('sync'); clean(); say('PCT', 100); say('DONE')

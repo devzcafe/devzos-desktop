@@ -1,0 +1,258 @@
+#!/usr/bin/python3 -I
+# The Hosts tab of devz-terminal: saved SSH servers, one double click opens a tab, and files over SFTP. Passwords are only in the system keyring.
+#   devz-hosts --plug=XID --top=XID   (drawn inside the terminal window)      devz-hosts --connect ID   (what a tab with a server runs)
+import sys, os, json, uuid, shutil, stat, time
+HF = os.path.expanduser('~/.config/devzos/hosts.json'); RT = os.environ.get('XDG_RUNTIME_DIR', '/tmp'); MP = RT + '/devzos-sftp'
+def read():
+    try: return json.load(open(HF, encoding='utf-8'))
+    except (OSError, ValueError): return []
+def ssh_opts(h):
+    o = {'ServerAliveInterval': '20', 'ServerAliveCountMax': '4', 'ConnectTimeout': '20'}
+    if h['auth'] == 'key' and h.get('key'): o.update(IdentityFile=h['key'], IdentitiesOnly='yes')
+    if h['auth'] == 'password': o.update(PreferredAuthentications='password,keyboard-interactive', PubkeyAuthentication='no')
+    return o
+ask_env = lambda h: {**os.environ, 'SSH_ASKPASS': '/usr/libexec/devz-askpass', 'SSH_ASKPASS_REQUIRE': 'force', 'DEVZ_SSH_ID': h['id'], 'DEVZ_SSH_WHO': f"{h['user']}@{h['host']}", 'DEVZ_SSH_KEY': h.get('key', ''), 'DEVZ_SSH_NAME': h['name']}
+if sys.argv[1:2] == ['--connect']:
+    h = next((h for h in read() if h['id'] == sys.argv[2]), None)
+    if not h: sys.exit('This host is not saved any more')
+    a = ['ssh', '-p', str(h['port']), '-l', h['user']] + [x for k, v in ssh_opts(h).items() for x in ('-o', f'{k}="{v}"' if ' ' in v else f'{k}={v}')] + ['--', h['host']]
+    os.execvpe('sh', ['sh', '-c', 'n=$1; shift; while :; do printf "\\033[90mConnecting to %s...\\033[0m\\n" "$n"; "$@"; c=$?; [ $c = 0 ] && exit 0; [ $c != 255 ] && exit 0; printf "\\n\\033[31mNot connected.\\033[0m Enter: try again   Ctrl+D: close\\n"; read -r x || exit 0; done', 'sh', h['name'], *a], ask_env(h))
+from devzui import *
+gi.require_version('Secret', '1'); from gi.repository import Secret
+SC = Secret.Schema.new('org.devzos.ssh', Secret.SchemaFlags.NONE, {'host': Secret.SchemaAttributeType.STRING, 'kind': Secret.SchemaAttributeType.STRING}); KR = Secret.COLLECTION_SESSION if os.environ.get('DEVZ_KEYRING') == 'session' else Secret.COLLECTION_DEFAULT; COL = ['#2f6fed', '#0f8a83', '#7463d8', '#c2542d', '#a8456b', '#2c8a55', '#b5791c', '#44526f']
+def save(l):
+    os.makedirs(CONF, exist_ok=True); fd = os.open(HF + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(l, f, ensure_ascii=False, indent=1)
+    os.replace(HF + '.new', HF)
+def keep(i, kind, pw, name):
+    try: return Secret.password_store_sync(SC, {'host': i, 'kind': kind}, KR, f'SSH {kind}: {name}', pw, None)
+    except GLib.Error as e: print('devzOS:', e.message, file=sys.stderr); return False
+def forget(i, kind=None):
+    try: Secret.password_clear_sync(SC, {'host': i, **({'kind': kind} if kind else {})}, None)
+    except GLib.Error: pass
+def saved(i, kind):
+    try: return bool(Secret.password_lookup_sync(SC, {'host': i, 'kind': kind}, None))
+    except GLib.Error: return False
+def keys():
+    d = os.path.expanduser('~/.ssh'); return [f'{d}/{f[:-4]}' for f in sorted(os.listdir(d)) if f.endswith('.pub') and os.path.exists(f'{d}/{f[:-4]}')] if os.path.isdir(d) else []
+def used(i): l = read(); [x.update(last=int(time.time())) for x in l if x['id'] == i]; save(l)
+def connect(h): used(h['id']); spawn('devz-terminal', '--tab', f"--title={h['name']}", f"--command=/usr/libexec/devz-hosts --connect {h['id']}")
+def edit(a, h=None, new=None):
+    h = h or {}; b0 = {**dict(name='', host='', port='22', user='', auth='password', key='', folder='', group=''), **(new or {}), **h}; d = cls(Gtk.Dialog(transient_for=a.win, modal=True, title='Host'), 'devz', 'dlg'); d.set_default_size(560, -1); E = {}
+    def f(k, t, ph='', secret=False): e = Gtk.Entry(text=str(b0.get(k, '')), placeholder_text=ph, visibility=not secret, hexpand=True, activates_default=True); k in ('name', 'group') or latin(e); E[k] = e; return box(True, 5, label(t, 'dim'), e)
+    ks = keys(); st = {'auth': b0['auth']}; pwb = f('pw', 'Password', 'Saved. Type to change it' if h and saved(h['id'], 'password') else '', True); kc = combo([(k, os.path.basename(k)) for k in dict.fromkeys(ks + ([b0['key']] if b0['key'] else []))] + [('+', 'Other file...')], b0['key'] or (ks[0] if ks else ''), lambda v: v == '+' and other(), 240)
+    def other():
+        x = Gtk.FileChooserDialog(title='Choose the private key', transient_for=d, action=Gtk.FileChooserAction.OPEN); x.add_buttons('Cancel', 0, 'Open', 1); x.set_current_folder(os.path.expanduser('~/.ssh')); x.set_show_hidden(True); r = x.run(); p = x.get_filename(); x.destroy()
+        if r == 1 and p: kc.insert(0, p, os.path.basename(p)); kc.set_active_id(p)
+        else: kc.set_active(-1)
+    kb = grid([box(True, 5, label('Key file', 'dim'), kc), f('phrase', 'Password of the key (if it has one)', 'Saved. Type to change it' if h and saved(h['id'], 'phrase') else '', True)], 2)
+    def au(v): st['auth'] = v; pwb.set_visible(v == 'password'); kb.set_visible(v == 'key')
+    er = label('', 'bad', no_show_all=True); ok = button('Save', lambda: d.response(1), 'go'); ft = box(False, 8, halign=Gtk.Align.END); ft.add(button('Cancel', lambda: d.response(0))); ft.add(ok)
+    top = Gtk.Box(spacing=12); top.pack_start(f('host', 'Address', 'example.com or 192.168.0.10'), True, True, 0); pt = f('port', 'Port'); E['port'].set_width_chars(6); top.pack_start(pt, False, False, 0)
+    v = box(True, 12, label('Edit host' if h else 'New host', 'h3'), grid([f('name', 'Name', 'My server'), f('group', 'Group (optional)', 'Work')], 2), top, f('user', 'User', 'root'), picks([('password', 'Password', None, None), ('key', 'SSH key', None, None), ('ask', 'Ask each time', None, None)], st['auth'], au), pwb, kb, f('folder', 'First folder for files (optional)', '/var/www'), label('The password is kept in the system keyring, locked with your login.', 'dim'), er, ft, margin=20); d.get_content_area().add(v); ok.set_can_default(True); ok.grab_default(); d.show_all(); au(st['auth'])
+    E['name'].grab_focus()
+    while d.run() == 1:
+        g = {k: e.get_text().strip() for k, e in E.items() if k not in ('pw', 'phrase')}; k = kc.get_active_id() or ''; m = 'Type the address' if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.:%-]*', g['host']) else 'Type the user name' if not re.fullmatch(r'[A-Za-z0-9_.][^\s@:"\'\\]*', g['user']) else 'The port is a number from 1 to 65535' if not (g['port'].isdigit() and 0 < int(g['port']) < 65536) else 'Choose a key file' if st['auth'] == 'key' and not os.path.isfile(k) else 'The folder starts with /' if g['folder'] and g['folder'][0] != '/' else ''
+        er.set_visible(bool(m))
+        if not m: break
+        er.set_text(m); er.show()
+    else: d.destroy(); return
+    pw, ph = E['pw'].get_text(), E['phrase'].get_text(); d.destroy(); n = {**h, **g, 'port': int(g['port']), 'auth': st['auth'], 'key': k if st['auth'] == 'key' else '', 'id': h.get('id') or uuid.uuid4().hex[:10], 'name': g['name'] or g['host']}
+    if h and ((h['host'], h['user']) != (n['host'], n['user']) and not pw or st['auth'] != 'password'): bg(lambda: forget(n['id'], 'password')) # an old password never goes to another server
+    l = read(); save([n if x['id'] == n['id'] else x for x in l] if h else l + [n]); a.again(); bg(lambda: (not (pw and st['auth'] == 'password') or keep(n['id'], 'password', pw, n['name'])) and (not (ph and st['auth'] == 'key') or keep(n['id'], 'phrase', ph, n['name'])), lambda good: a.say('Saved' if good else 'Saved, but the keyring did not take the password. It will be asked each time.')); return n
+def remove(a, h):
+    if a.ask(f"Delete {h['name']}?", go='Delete', text='The saved password is deleted too. Nothing changes on the server.', red=True) is None: return
+    bg(lambda: forget(h['id'])); save([x for x in read() if x['id'] != h['id']]); a.again()
+def importcfg(a):
+    try: ls = open(os.path.expanduser('~/.ssh/config'), encoding='utf-8').read().split('\n')
+    except OSError: return a.say('There is no ~/.ssh/config on this computer')
+    o, c = [], None
+    for l in ls:
+        m = re.match(r'\s*(\w+)[\s=]+(.+?)\s*$', l)
+        if not m or l.strip().startswith('#'): continue
+        k, v = m[1].lower(), m[2].strip('"')
+        if k == 'host': c = None if re.search(r'[*?! ]', v) else {'name': v, 'host': v}; c and o.append(c)
+        elif k == 'match': c = None
+        elif c is not None and k in ('hostname', 'user', 'port', 'identityfile'): c[{'hostname': 'host', 'identityfile': 'key'}.get(k, k)] = os.path.expanduser(v) if k == 'identityfile' else v
+    l = read(); hv = {(x['host'], x['user']) for x in l}; nw = [{'id': uuid.uuid4().hex[:10], 'name': c['name'], 'host': c['host'], 'user': c.get('user', os.environ.get('USER', 'root')), 'port': int(c.get('port', 22)), 'auth': 'key' if c.get('key') else 'ask', 'key': c.get('key', ''), 'folder': '', 'group': ''} for c in o]; nw = [x for x in nw if (x['host'], x['user']) not in hv]; save(l + nw); a.say(f'{len(nw)} added' if nw else 'Nothing new to add'); a.again()
+def hosts(a):
+    q = latin(Gtk.Entry(placeholder_text='Find a host, or type user@address and press Enter', hexpand=True)); hold = box(True, 12)
+    def tile(h):
+        e = Gtk.EventBox(); b = badge('server', COL[sum(map(ord, h['id'])) % 8], 24); x = cls(box(False, 12, b, margin=2), 'rw'); x.pack_start(box(True, 0, label(h['name']), label(f"{h['user']}@{h['host']}" + (f":{h['port']}" if h['port'] != 22 else ''), 'dim'), valign=Gtk.Align.CENTER), True, True, 0)
+        def menu(ev):
+            m = Gtk.Menu(); m.attach_to_widget(e)
+            for t, fn in (('Connect', lambda: connect(h)), ('Files (SFTP)', lambda: files_of(a, h)), ('Edit', lambda: edit(a, h)), ('Duplicate', lambda: edit(a, None, {**{k: v for k, v in h.items() if k not in ('id', 'last')}, 'name': h['name'] + ' 2'})), ('Copy address', lambda: Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(h['host'], -1)), ('Delete', lambda: remove(a, h))): i = Gtk.MenuItem(label=t); i.connect('activate', lambda _, fn=fn: GLib.idle_add(lambda: (fn(), False)[1])); m.append(i)
+            m.show_all(); m.popup_at_pointer(ev)
+        def press(_, ev):
+            if ev.type == Gdk.EventType._2BUTTON_PRESS and ev.button == 1: connect(h)
+            elif ev.button == 3: menu(ev)
+        fb = button('', lambda: files_of(a, h), 'ic', g='folder'); fb.set_tooltip_text('Files (SFTP)'); eb = button('', lambda: edit(a, h), 'ic', g='edit'); eb.set_tooltip_text('Edit'); x.pack_end(eb, False, False, 0); x.pack_end(fb, False, False, 0); e.add(card(x)); e.connect('button-press-event', press); e.set_tooltip_text('Double click to connect' + (f". Last time: {ago(h['last'])}" if h.get('last') else '')); return e
+    def draw():
+        t = q.get_text().lower().strip(); l = [h for h in read() if t in f"{h['name']} {h['host']} {h['user']} {h.get('group', '')}".lower()]; ws = []
+        for g in sorted({h.get('group', '') for h in l}, key=lambda g: (g != '', g.lower())): ws += ([label(g, 'h2')] if g else []) + [grid([tile(h) for h in sorted((h for h in l if h.get('group', '') == g), key=lambda h: h['name'].lower())], 2)]
+        refill(hold, ws or [card(row('Press Enter to add this host' if t else 'No hosts yet', None if t else 'Save a server once, then a double click opens it in a new terminal tab', g='server'))])
+    def enter(*_):
+        t = q.get_text().strip(); l = [h for h in read() if t and t.lower() in f"{h['name']} {h['host']} {h['user']}".lower()]; m = re.fullmatch(r'(?:ssh )?(?:([^@\s]+)@)?([\w.-]+)(?::(\d+))?', t)
+        if len(l) == 1: connect(l[0])
+        elif m and not l: n = edit(a, None, {'user': m[1] or '', 'host': m[2], 'port': m[3] or '22', 'name': m[2]}); n and connect(n)
+    q.connect('changed', lambda *_: draw()); q.connect('activate', enter); draw(); return [head(button('Import', lambda: importcfg(a), g='download'), button('New host', lambda: edit(a), 'go', g='plus')), q, hold]
+
+# ---------------------------------------------------------------- files over SFTP: the server is mounted with sshfs, so every program can use its files
+def mounted(h): return os.path.ismount(f"{MP}/{h['id']}")
+def mount(h):
+    p = f"{MP}/{h['id']}"; os.makedirs(p, 0o700, True)
+    MINE.add(h['id'])
+    if os.path.ismount(p): return None
+    e = lambda v: v.replace('\\', '\\\\').replace(',', '\\,'); a = ['sshfs', f"{h['user']}@[{h['host']}]:/", p, '-p', str(h['port'])]
+    for k, v in {**ssh_opts(h), 'transform_symlinks': None, 'dir_cache': 'yes', 'dcache_timeout': '5'}.items(): a += ['-o', k if v is None else f'{k}={e(v)}']
+    try: r = subprocess.run(a, env=ask_env(h), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as x: return str(x)
+    return None if r.returncode == 0 else (r.stderr.strip().split('\n')[-1] or 'It did not connect')
+def unmount(i): return out('fusermount3', '-u', f'{MP}/{i}')[0] == 0
+CUR = {'h': None}; MINE = set()
+def files_of(a, h): CUR['h'] = h; a.show('files')
+class Pane:
+    def __init__(s, a, root, start):
+        s.a, s.root, s.d, s.tok, s.hid = a, root, start, None, False; s.st = Gtk.ListStore(GdkPixbuf.Pixbuf, str, str, str, bool); s.tv = Gtk.TreeView(model=s.st, headers_visible=True, enable_search=True, search_column=1, rubber_banding=True); s.tv.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE); c = Gtk.TreeViewColumn('Name'); r = Gtk.CellRendererPixbuf(xpad=8); c.pack_start(r, False); c.add_attribute(r, 'pixbuf', 0); r = Gtk.CellRendererText(ypad=5, ellipsize=Pango.EllipsizeMode.END); c.pack_start(r, True); c.add_attribute(r, 'text', 1); c.set_expand(True); s.tv.append_column(c)
+        for t, i in (('Size', 2), ('Changed', 3)): s.tv.append_column(Gtk.TreeViewColumn(t, Gtk.CellRendererText(xpad=8), text=i))
+        s.pe = latin(Gtk.Entry(hexpand=True)); s.pe.connect('activate', lambda e: s.go(s.root + '/' + e.get_text().strip('/') if s.root else os.path.expanduser(e.get_text()))); s.tv.connect('row-activated', lambda _, p, c: s.open(s.st[p])); sw = cls(Gtk.ScrolledWindow(), 'card'); sw.add(s.tv); sw.set_size_request(-1, 430); bar = Gtk.Box(spacing=6); bar.pack_start(button('', s.up, 'ic', g='up'), False, False, 0); bar.pack_start(s.pe, True, True, 0); bar.pack_start(button('', lambda: s.load(), 'ic', g='refresh'), False, False, 0); bar.pack_start(button('', s.newdir, 'ic', g='plus'), False, False, 0); s.w = box(True, 8); s.w.pack_start(bar, False, False, 0); s.w.pack_start(sw, True, True, 0)
+        s.w.set_hexpand(True); T = [Gtk.TargetEntry.new('DEVZ_PANE', Gtk.TargetFlags.SAME_APP, 0)]; s.tv.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, T, Gdk.DragAction.COPY); s.tv.drag_dest_set(Gtk.DestDefaults.ALL, T, Gdk.DragAction.COPY); s.tv.connect('drag-data-received', lambda w, c, x, y, d, i, t: (w.stop_emission_by_name('drag-data-received'), Gtk.drag_get_source_widget(c) is not s.tv and s.other.send(), Gtk.drag_finish(c, True, False, t))); s.tv.connect('button-press-event', s.press); s.tv.connect('key-press-event', lambda _, e: (s.delete(), True)[1] if e.keyval == Gdk.KEY_Delete else (s.up(), True)[1] if e.keyval == Gdk.KEY_BackSpace else (s.rename(), True)[1] if e.keyval == Gdk.KEY_F2 else False); s.load()
+    def inside(s, p): return not s.root or (os.path.realpath(p) + '/').startswith(s.root + '/')
+    def go(s, d):
+        if s.inside(d): s.d = os.path.normpath(d); s.load()
+        else: s.a.say('This folder is not on the server')
+    def up(s): s.d != (s.root or '/') and s.go(os.path.dirname(s.d))
+    def load(s):
+        tok = s.tok = object(); d = s.d; s.pe.set_text((d[len(s.root):] or '/') if s.root else d)
+        def w():
+            o = []
+            with os.scandir(d) as it:
+                for e in it:
+                    try: q = e.stat()
+                    except OSError: q = e.stat(follow_symlinks=False)
+                    o.append((e.name, stat.S_ISDIR(q.st_mode), q.st_size, q.st_mtime))
+            return sorted(o, key=lambda x: (not x[1], x[0].lower()))
+        def done(r):
+            if s.tok is not tok: return
+            s.st.clear()
+            if r is None: return s.a.say('This folder could not be opened')
+            I = {k: glyph(k, 18).get_pixbuf() for k in ('folder', 'doc')}
+            for n, dr, z, t in r:
+                if s.hid or n[0] != '.': s.st.append([I['folder' if dr else 'doc'], n, '' if dr else GLib.format_size(z), ago(t), dr])
+        bg(w, done)
+    def sel(s): return [s.st[p][1] for p in s.tv.get_selection().get_selected_rows()[1]]
+    def open(s, r): s.go(f'{s.d}/{r[1]}') if r[4] else s.inside(f'{s.d}/{r[1]}') and desktop_open(f'{s.d}/{r[1]}')
+    def newdir(s):
+        v = s.a.ask('New folder', [('n', 'Name', False, '')], 'Create')
+        if v and v['n'].strip() and '/' not in v['n'] and s.inside(s.d): bg(lambda: os.mkdir(f"{s.d}/{v['n'].strip()}") or 1, lambda r: (s.load(), r or s.a.say('It could not be made')))
+    def rename(s):
+        l = s.sel()
+        if len(l) != 1: return s.a.say('Choose one item')
+        v = s.a.ask('Rename', [('n', 'New name', False, l[0])], 'Rename'); n = v and v['n'].strip()
+        if n and '/' not in n and n != l[0]: bg(lambda: (_ for _ in ()).throw(OSError('exists')) if os.path.lexists(f'{s.d}/{n}') else os.rename(f'{s.d}/{l[0]}', f'{s.d}/{n}') or 1, lambda r: (s.load(), r or s.a.say('Not renamed. The name may be used already.')))
+    def delete(s):
+        l = s.sel()
+        if not l or not s.inside(s.d): return s.a.say('Choose something first')
+        t = l[0] if len(l) == 1 else f'{len(l)} items'
+        if s.a.ask(f'Delete {t}?' if s.root else f'Move {t} to the trash?', go='Delete' if s.root else 'Move to trash', text='It is deleted on the server at once. This cannot be undone.' if s.root else None, red=bool(s.root)) is None: return
+        def w():
+            for n in l:
+                p = f'{s.d}/{n}'
+                if not s.root: Gio.File.new_for_path(p).trash(None)
+                elif os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
+                else: os.remove(p)
+            return 1
+        bg(w, lambda r: (s.load(), s.a.say('Done' if r else 'Not everything could be deleted')))
+    def press(s, w, e):
+        if e.button != 3: return False
+        p = w.get_path_at_pos(int(e.x), int(e.y)); sl = w.get_selection()
+        if p and not sl.path_is_selected(p[0]): sl.unselect_all(); sl.select_path(p[0])
+        m = Gtk.Menu(); m.attach_to_widget(w)
+        def hid(): s.hid = not s.hid; s.load()
+        for t, fn in (('Download' if s.root else 'Upload', s.send), ('Rename', s.rename), ('Delete' if s.root else 'Move to trash', s.delete), ('New folder', s.newdir), ('Hide hidden files' if s.hid else 'Show hidden files', hid), ('Open in Files', lambda: spawn('devz-files', s.d))): i = Gtk.MenuItem(label=t); i.connect('activate', lambda _, fn=fn: GLib.idle_add(lambda: (fn(), False)[1])); m.append(i)
+        m.show_all(); m.popup_at_pointer(e); return True
+    def send(s):
+        l, o = s.sel(), s.other
+        if not l: return s.a.say('Choose files first')
+        if s.a.busy: return s.a.say('Wait until the other copy is ready')
+        if not o.inside(o.d): return
+        old = [n for n in l if os.path.lexists(f'{o.d}/{n}')]
+        if old and s.a.ask(f'Replace {old[0] if len(old) == 1 else f"{len(old)} items"}?', go='Replace', text='The same name is already in the other folder. Folders are joined, files are replaced.', red=True) is None: return
+        s.a.copy(s, o, l)
+OPT = dict(x[2:].split('=', 1) for x in sys.argv[1:] if x.startswith('--') and '=' in x)
+class Hosts(App):
+    busy = False
+    def start(s, page): # the window is a place inside the terminal
+        if s.win: return s.show(s.cur)
+        s.style(); s.win = cls(Gtk.Plug.new(int(OPT.get('plug', 0))), 'devz'); s.add_window(s.win); s.win.connect('destroy', lambda *_: s.quit()); s.win.connect('delete-event', lambda *_: s.busy and True or False); s.build(); s.show('hosts')
+    def copy(s, a, b, names):
+        src, dst = a.d, b.d; st = {'n': 0, 'all': 0, 'f': '', 'skip': 0, 'stop': False}; s.busy = st; s.pg.show_all()
+        def w():
+            jobs = []
+            for n in names:
+                p = f'{src}/{n}'
+                if os.path.isdir(p):
+                    jobs.append((p, n, None))
+                    for r, ds, fs in os.walk(p):
+                        for d in list(ds):
+                            if os.path.islink(f'{r}/{d}'): ds.remove(d); st['skip'] += 1
+                            else: jobs.append((f'{r}/{d}', os.path.relpath(f'{r}/{d}', src), None))
+                        jobs += [(f'{r}/{f}', os.path.relpath(f'{r}/{f}', src), 1) for f in fs]
+                else: jobs.append((p, n, 1))
+            for i, (p, r, f) in enumerate(jobs):
+                if f:
+                    try: q = os.stat(p)
+                    except OSError: q = None
+                    if not q or not stat.S_ISREG(q.st_mode): jobs[i] = (p, r, 0); st['skip'] += 1
+                    else: st['all'] += q.st_size; jobs[i] = (p, r, q)
+            for p, r, q in jobs:
+                t = f'{dst}/{r}'
+                if q == 0: continue
+                if not b.inside(os.path.dirname(t)): raise OSError('outside')
+                if q is None: os.makedirs(t, exist_ok=True); continue
+                st['f'] = os.path.basename(r); tmp = f'{os.path.dirname(t)}/.{st["f"]}.devzpart'
+                try:
+                    with open(p, 'rb') as x, open(tmp, 'wb') as y:
+                        while c := x.read(262144):
+                            if st['stop']: raise InterruptedError
+                            y.write(c); st['n'] += len(c)
+                    os.chmod(tmp, stat.S_IMODE(q.st_mode) & 0o777); os.utime(tmp, (q.st_atime, q.st_mtime))
+                    try: os.replace(tmp, t)
+                    except OSError: os.remove(t); os.rename(tmp, t)
+                except BaseException:
+                    try: os.remove(tmp)
+                    except OSError: pass
+                    raise
+            return 1
+        def tick():
+            if s.busy is not st: return False
+            f = st['n'] / st['all'] if st['all'] else 0; s.pb.set_fraction(f); s.pt.set_text(f"{'Downloading' if a.root else 'Uploading'} {st['f']}   {int(f * 100)}%, {GLib.format_size(st['n'])} of {GLib.format_size(st['all'])}"); return True
+        def done(r): s.busy = False; s.pg.hide(); s.say(('Copied' + (f". {st['skip']} links were left out" if st['skip'] else '')) if r else 'Stopped' if st['stop'] else 'The copy stopped. Is there room, and may you write there?', 6); b.load()
+        s.pg.stop = lambda: st.update(stop=True); GLib.timeout_add(300, tick); bg(w, done)
+def files(a):
+    l = sorted(read(), key=lambda h: h['name'].lower())
+    if not l: return ['Files', card(row('No hosts yet', 'Save a server first', button('New host', lambda: edit(a), 'go'), g='server'))]
+    h = CUR['h'] = next((x for x in l if CUR['h'] and x['id'] == CUR['h']['id']), None) or next((x for x in l if mounted(x)), l[0]); hold = box(True, 0); a.pb = Gtk.ProgressBar(hexpand=True, valign=Gtk.Align.CENTER); a.pt = label('', 'dim'); a.pg = box(True, 6, a.pt, box(False, 10, a.pb)); a.pg.get_children()[1].set_child_packing(a.pb, True, True, 0, 0); a.pg.get_children()[1].pack_end(button('Stop', lambda: a.pg.stop()), False, False, 0); a.pg.set_no_show_all(True); [w.show_all() for w in a.pg.get_children()]
+    def ready():
+        if not a.live('files') or CUR['h'] is not h: return
+        r = f"{MP}/{h['id']}"; go = next((r + d for d in (h.get('folder'), f"/home/{h['user']}", '/root' if h['user'] == 'root' else None) if d and os.path.isdir(r + d)), r); L, R = Pane(a, '', GLib.get_home_dir()), Pane(a, r, go); L.other, R.other = R, L; a.panes = L, R
+        for p, t in ((L, 'This computer'), (R, h['name'])): x = label(t, 'h2'); p.w.pack_start(x, False, False, 0); p.w.reorder_child(x, 0)
+        mid = box(True, 10, button('Upload', L.send, 'go', g='next'), button('Download', R.send, g='prev'), valign=Gtk.Align.CENTER); g = Gtk.Box(spacing=12); g.pack_start(L.w, True, True, 0); g.pack_start(mid, False, False, 0); g.pack_start(R.w, True, True, 0); sg = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL); sg.add_widget(L.w); sg.add_widget(R.w); refill(hold, [g])
+    def start(): refill(hold, [card(row(f"Connecting to {h['name']}...", f"{h['user']}@{h['host']}", g='server'))]); bg(lambda: (mount(h),), lambda r: ready() if r and r[0] is None else a.live('files') and CUR['h'] is h and refill(hold, [card(row('Not connected', (r and r[0]) or 'It did not connect', button('Try again', start, 'go'), g='info'))]))
+    def stop():
+        if a.busy: return a.say('Wait until the copy is ready')
+        if mounted(h) and not unmount(h['id']): return a.say('A program still uses files of this server')
+        refill(hold, [card(row('Disconnected', f"{h['user']}@{h['host']}", button('Connect', start, 'go'), g='server'))])
+    ready() if mounted(h) else refill(hold, [card(row(h['name'], f"{h['user']}@{h['host']}", button('Connect', start, 'go'), g='server'))]); CUR.pop('auto', None)
+    if not mounted(h) and CUR['h'] and a.auto: start()
+    a.auto = True; return [head(combo([(x['id'], x['name']) for x in l], h['id'], lambda v: (CUR.update(h=next(x for x in l if x['id'] == v)), a.again())), button('Terminal', lambda: connect(h), g='terminal'), button('Disconnect', stop)), hold, a.pg]
+APP = Hosts('devzos-hosts', 'SSH hosts', [('hosts', 'Hosts', 'server', hosts), ('files', 'Files (SFTP)', 'folder', files)], (1240, 760)); APP.auto = True; APP.set_flags(APP.get_flags() | Gio.ApplicationFlags.NON_UNIQUE); GLib.set_prgname('devzos-terminal'); Gdk.set_program_class('devzos-terminal')
+_run = Gtk.Dialog.run
+def run_(d): # small windows belong to the terminal window
+    gi.require_version('GdkX11', '3.0'); from gi.repository import GdkX11; d.set_transient_for(None); d.set_icon_name('devzos-terminal'); d.set_position(Gtk.WindowPosition.CENTER_ALWAYS); d.realize(); t = OPT.get('top') and GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), int(OPT['top'])); t and d.get_window().set_transient_for(t); return _run(d)
+Gtk.Dialog.run = run_; r = APP.run([sys.argv[0]])
+for i in MINE: # a server still in use by another program stays
+    if os.path.ismount(f'{MP}/{i}'): unmount(i)
+    try: os.rmdir(f'{MP}/{i}')
+    except OSError: pass
+sys.exit(r)

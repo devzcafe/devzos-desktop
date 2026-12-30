@@ -1,0 +1,32 @@
+#!/usr/bin/python3 -I
+# ssh asks its questions here: a saved password comes from the keyring, everything else is shown to the user.
+import sys, os, re
+P = sys.argv[1] if len(sys.argv) > 1 else 'Password'; I, WHO, KEY, NAME = (os.environ.get('DEVZ_SSH_' + k, '') for k in ('ID', 'WHO', 'KEY', 'NAME')); low = P.lower()
+yes = '(yes/no' in low or os.environ.get('SSH_ASKPASS_PROMPT') == 'confirm'
+kind = 'phrase' if 'passphrase' in low and KEY and KEY in P else 'password' if 'password' in low and 'passphrase' not in low and WHO and (low.startswith(WHO.lower() + "'s password") or low.startswith(f'({WHO.lower()}) ')) else None
+def tried():
+    "has this very ssh asked for it before? then the saved one is wrong"
+    pp = os.getppid(); t = open(f'/proc/{pp}/stat').read().rsplit(')', 1)[1].split()[19]; f = f"{os.environ.get('XDG_RUNTIME_DIR', '/tmp')}/devz-ask-{pp}-{t}-{kind}"
+    try: os.close(os.open(f, os.O_CREAT | os.O_EXCL, 0o600)); return False
+    except FileExistsError: return True
+import gi
+def secret(): gi.require_version('Secret', '1'); from gi.repository import Secret; return Secret, Secret.Schema.new('org.devzos.ssh', Secret.SchemaFlags.NONE, {'host': Secret.SchemaAttributeType.STRING, 'kind': Secret.SchemaAttributeType.STRING})
+again = False
+if kind and not yes:
+    again = tried()
+    if not again:
+        try: S, SC = secret(); pw = S.password_lookup_sync(SC, {'host': I, 'kind': kind}, None)
+        except Exception: pw = None
+        if pw: print(pw); sys.exit(0)
+from devzui import *
+GLib.set_prgname('devzos-terminal'); Gdk.set_program_class('devzos-terminal'); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), load_css(), 900)
+d = cls(Gtk.Dialog(title=NAME or 'SSH'), 'devz', 'dlg'); d.set_default_size(470, -1); d.set_position(Gtk.WindowPosition.CENTER); d.set_keep_above(True); d.set_icon_name('devzos-terminal'); e = latin(Gtk.Entry(visibility=False, activates_default=True)); ck = Gtk.CheckButton(label='Save it in the keyring', active=False)
+if yes: fp = re.search(r'(\S+) key fingerprint is:?\s*(\S+)', P); w = [label('Connect to a new server?', 'h3'), label(f"{NAME or 'This server'} is not known on this computer yet. Go on only if you expect that.", 'dim', wrap=True)] + ([label(f'{fp[1]}  {fp[2]}'.rstrip('.'), 'mono', wrap=True, selectable=True)] if fp else [label(P, wrap=True)])
+else: w = [label('The password was not right' if again else 'Password needed', 'h3'), label(NAME and f'{NAME}, {WHO}' or '', 'dim'), label(P.strip().rstrip(':'), wrap=True), e] + ([ck] if kind and I else [])
+b = box(False, 8, halign=Gtk.Align.END, margin_top=8); ok = button('Trust and connect' if yes else 'Connect', lambda: d.response(1), 'go'); b.add(button('Cancel', lambda: d.response(0))); b.add(ok); d.get_content_area().add(box(True, 10, *w, b, margin=20)); ok.set_can_default(True); ok.grab_default(); d.show_all(); e.grab_focus() if not yes else None
+if d.run() != 1: sys.exit(1)
+if yes: print('yes'); sys.exit(0)
+if kind and I and ck.get_active():
+    try: S, SC = secret(); S.password_store_sync(SC, {'host': I, 'kind': kind}, S.COLLECTION_SESSION if os.environ.get('DEVZ_KEYRING') == 'session' else S.COLLECTION_DEFAULT, f'SSH {kind}: {NAME}', e.get_text(), None)
+    except Exception: pass
+print(e.get_text())

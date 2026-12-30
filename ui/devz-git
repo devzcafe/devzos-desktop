@@ -1,0 +1,114 @@
+#!/usr/bin/python3 -I
+# devzOS Git: changes, history, branches, stashes and remotes of one project.
+import sys, glob, math
+from devzui import *
+HOME = os.path.expanduser('~'); W = HOME + '/htdocs'; R = {'d': conf.get('git_repo')}; os.environ.update(GIT_TERMINAL_PROMPT='0', GIT_SSH_COMMAND='ssh -oBatchMode=yes', GIT_OPTIONAL_LOCKS='0'); COL = [(.36, .61, 1), (.9, .71, .4), (.27, .79, .55), (.7, .56, .94), (.88, .35, .42)]
+def git(*a, t=30, inp=None): return out('git', '-C', R['d'], *a, t=t, inp=inp)
+def repos(): return sorted({os.path.dirname(g) for d in (W, HOME, HOME + '/Projects') for g in glob.glob(glob.escape(d) + '/*/.git')} | ({R['d']} if R['d'] and os.path.isdir(R['d'] + '/.git') else set()), key=os.path.basename)
+last = lambda r: (r[2] or r[1]).strip().split('\n')[-1][:180]
+def act(a, good, *g, t=300): a.say('Working...', 300); bg(lambda: git(*g, t=t), lambda r: (a.say(good if r and r[0] == 0 else last(r) if r else 'It did not work', 8), a.again()))
+def use(a, d): R['d'] = d; conf.set(git_repo=d); a.again()
+def choose(a):
+    f = Gtk.FileChooserDialog(title='Choose a project folder', transient_for=a.win, action=Gtk.FileChooserAction.SELECT_FOLDER); f.add_buttons('Cancel', 0, 'Open', 1); r = f.run(); d = f.get_filename(); f.destroy()
+    if r != 1 or not d: return
+    if os.path.isdir(d + '/.git'): use(a, d)
+    elif a.ask('This folder has no Git yet', go='Start Git here', text=d) is not None: r = out('git', 'init', '-q', d); use(a, d) if r[0] == 0 else a.say(last(r))
+def top(a, title):
+    rs = repos()
+    if not R['d'] or not os.path.isdir(R['d'] + '/.git'):
+        if not rs: return None, [card(row('No project with Git yet', 'Choose a folder, or make a site in Devz Corner', button('Choose folder', lambda: choose(a), 'go')))]
+        R['d'] = rs[0]
+    s = git('status', '-sb', '--porcelain')[1].split('\n')[0][3:]; m = re.search(r'ahead (\d+)', s); b = re.search(r'behind (\d+)', s); br = s.split('...')[0].replace('No commits yet on ', ''); up = '...' in s; n = m[1] if m else ''
+    push = lambda: act(a, 'Push complete', 'push') if up else act(a, 'Push complete', 'push', '-u', 'origin', 'HEAD')
+    sub = br + (f', {n} commit{"s" if n != "1" else ""} ahead' if n else '') + (f', {b[1]} behind' if b else '') + (', the same as origin' if up and not n and not b else '')
+    c = combo([(r, os.path.basename(r)) for r in rs] + [('+', 'Other folder...')], R['d'], lambda v: (choose(a), a.again()) if v == '+' else use(a, v), 150)
+    return br, [os.path.basename(R['d']), head(c, button('Pull', lambda: act(a, 'Pull complete', 'pull', '--ff-only'), g='download'), button(('Push ' + n).strip(), push, 'go', g='up')), label(sub, 'dim')]
+def diff_view(t):
+    c = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), 'card'); ls = t.split('\n'); sh = 0
+    for l in ls:
+        if l.startswith(('index ', '--- ', '+++ ', 'new file', 'similarity')): continue
+        if l.startswith('diff --git'): c.pack_start(cls(box(False, 0, label(l.split(' b/')[-1])), 'rw'), False, False, 0); continue
+        x = label(l.replace('\t', '    ')[:400] or ' ', 'mono', selectable=False); b = box(False, 0, x); x.set_margin_start(16); e = Gtk.EventBox(); e.add(b); l[:1] == '+' and cls(e, 'add'); l[:1] == '-' and cls(e, 'del'); l[:2] == '@@' and cls(x, 'dim'); c.pack_start(e, False, False, 0); sh += 1
+        if sh >= 400: c.pack_start(cls(box(False, 0, label('The rest is not shown', 'dim')), 'rw'), False, False, 0); break
+    return c
+def changes(a):
+    br, r = top(a, 'Changes')
+    if br is None: return r
+    st = [l for l in git('status', '--porcelain', '-uall', '-z')[1].split('\0') if len(l) > 3 and l[2] == ' ']; dv = box(True, 0); pickd = {l[3:]: True for l in st}
+    def show(f, new): refill(dv, [diff_view(git('diff', '--no-index', '--', '/dev/null', f)[1] if new else git('diff', 'HEAD', '--', f)[1] or git('diff', '--cached', '--', f)[1])])
+    def one(l):
+        x, f = l[:2], l[3:]; new = x == '??'; k = {'?': 'New', 'A': 'New', 'D': 'Deleted', 'R': 'Renamed'}.get(x.strip()[:1], 'Changed'); ck = Gtk.CheckButton(active=True, valign=Gtk.Align.CENTER); ck.connect('toggled', lambda c: pickd.__setitem__(f, c.get_active())); return row(f, None, cls(label(k, valign=Gtk.Align.CENTER), 'tag', 'good' if k == 'New' else 'warn' if k == 'Deleted' else 'info'), button('Show', lambda: show(f, new)), lead=ck)
+    msg = Gtk.Entry(placeholder_text='What did you change?', hexpand=True)
+    def commit():
+        fs = [f for f, y in pickd.items() if y]; m = msg.get_text().strip()
+        if not fs or not m: return a.say('Choose the files and write a short message first')
+        if not git('config', 'user.email')[1].strip(): return a.say('Set your name and email in Devz Corner, Tools, first', 8)
+        def w():
+            r = git('add', '-A', '--', *fs)
+            return r if r[0] else git('commit', '-q', '-F', '-', '--', *fs, inp=m)
+        bg(w, lambda r: (a.say('Commit made' if r and r[0] == 0 else last(r)), a.again()))
+    msg.connect('activate', lambda *_: commit()); cb = box(False, 10, margin=14); cb.pack_start(msg, True, True, 0); cb.pack_end(button('Commit', commit, 'go', g='check'), False, False, 0)
+    return r + ([card(*[one(l) for l in st[:200]]), card(cb), dv] if st else [card(row('Nothing has changed', 'All your work is in a commit', g='check'))])
+def lanes(cs):
+    "for each commit: its lane, and lines (from lane, to lane) to the row below"
+    act_, o = [], []
+    for h, ps in cs:
+        if h not in act_: act_.append(h)
+        i = act_.index(h); before = list(act_); now = [x if x != h else None for x in act_]
+        for n, p in enumerate(ps):
+            if p in now: continue
+            if now[i] is None: now[i] = p
+            elif None in now: now[now.index(None)] = p
+            else: now.append(p)
+        ln = [(j, now.index(x)) for j, x in enumerate(before) if x and x != h and x in now] + [(i, now.index(p)) for p in ps if p in now]
+        while now and now[-1] is None: now.pop()
+        act_ = now; o.append((i, ln))
+    return o
+def history(a):
+    br, r = top(a, 'History')
+    if br is None: return r
+    L = [l.split('\x1f') for l in git('log', '--all', '--topo-order', '-n', '200', '--format=%H%x1f%P%x1f%s%x1f%D%x1f%ct%x1f%an')[1].split('\n') if l]
+    if not L: return r + [card(row('No commits yet', 'Make the first one in Changes'))]
+    g = lanes([(l[0], l[1].split()) for l in L]); wd = 14 + 16 * min(max(max([i] + [max(x) for x in n]) for i, n in g) + 1, 8); dv = box(True, 0); bs = []; c = card(); prevn = []
+    def show(i): [on(b, 'on', j == i) for j, b in enumerate(bs)]; bg(lambda: git('show', '--format=', '--first-parent', '-m', L[i][0])[1], lambda t: refill(dv, [diff_view(t or '')]))
+    for i, (h, ps, s, dec, t, an) in enumerate(L):
+        d = Gtk.DrawingArea(); d.set_size_request(wd, 36)
+        def draw(w, k, me=g[i][0], nx=g[i][1], pv=list(prevn)):
+            x = lambda j: 12 + 16 * j; k.set_line_width(2)
+            for (p, q), up in [(z, True) for z in pv] + [(z, False) for z in nx]: # each line bends at the edge between two rows
+                k.set_source_rgb(*COL[max(p, q) % 5]); m = (x(p) + x(q)) / 2; y0, y1 = (0, 18) if up else (18, 36); k.move_to(m if up else x(p), y0); k.curve_to(x(q) if up else x(p), y0 + 6, x(q) if up else x(p), y1 - 6, x(q) if up else m, y1); k.stroke()
+            k.set_source_rgb(*COL[me % 5]); k.arc(x(me), 18, 4.5, 0, 2 * math.pi); k.fill()
+        d.connect('draw', draw); prevn = g[i][1]; b = cls(Gtk.Button(), 'rowbtn'); hb = box(False, 8, label(s, max_width_chars=70), *[cls(label(x.replace('HEAD -> ', '').replace('tag: ', ''), valign=Gtk.Align.CENTER), 'tag', 'warn' if 'tag:' in x else 'info') for x in dec.split(', ')[:3] if x and not x.endswith('/HEAD')]); hb.pack_end(label(ago(int(t)), 'dim', width_chars=12, xalign=1), False, False, 0); hb.pack_end(label(h[:7], 'mono', 'dim'), False, False, 10); b.add(hb); b.connect('clicked', lambda _, i=i: show(i)); b.set_tooltip_text(an); bs.append(b); ro = Gtk.Box(); ro.pack_start(d, False, False, 6); ro.pack_start(b, True, True, 0); c.pack_start(ro, False, False, 0)
+    c.set_property('margin', 0); sc = cls(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True, max_content_height=330), 'card'); sc.add(c); show(0); return r + [sc, dv]
+def branches(a):
+    br, r = top(a, 'Branches')
+    if br is None: return r
+    def new():
+        v = a.ask('New branch', [('n', 'Name', False, '')], 'Create', f'It starts from {br}.')
+        if v: act(a, 'Branch made', 'switch', '-c', v['n'].strip().replace(' ', '-')) if v['n'].strip() and v['n'][0] != '-' else None
+    def dele(n):
+        if a.ask(f'Delete {n}?', go='Delete', text='Git refuses if it holds work that is not merged.', red=True) is not None: act(a, 'Deleted', 'branch', '-d', '--', n)
+    L = [l.split('\x1f') for l in git('for-each-ref', 'refs/heads', '--sort=-committerdate', '--format=%(refname:short)%1f%(committerdate:unix)%1f%(subject)')[1].split('\n') if l]
+    return r + [card(*[row(n, f'{ago(int(t))}: {s}', *([cls(label('You are here', valign=Gtk.Align.CENTER), 'tag', 'good')] if n == br else [button('Switch', lambda n=n: act(a, f'Now on {n}', 'switch', n)), button('Merge here', lambda n=n: act(a, f'{n} is merged', 'merge', '--no-edit', n)), button('', lambda n=n: dele(n), g='trash')]), g='git') for n, t, s in L] or [row('No branches yet', 'Make a commit first')]), box(False, 0, button('New branch', new, 'go', g='plus'))]
+def stashes(a):
+    br, r = top(a, 'Stashes')
+    if br is None: return r
+    L = [l.split('\x1f') for l in git('stash', 'list', '--format=%gd%x1f%s%x1f%ct')[1].split('\n') if l]
+    def drop(n):
+        if a.ask('Delete this stash?', go='Delete', text='This cannot be undone.', red=True) is not None: act(a, 'Deleted', 'stash', 'drop', n)
+    return r + [label('Put unfinished work aside and take it back later', 'dim'), card(*[row(s, ago(int(t)), button('Take back', lambda n=n: act(a, 'Taken back', 'stash', 'pop', n)), button('', lambda n=n: drop(n), g='trash'), g='layers') for n, s, t in L] or [row('Nothing is put aside')]), box(False, 0, button('Put my changes aside', lambda: act(a, 'Put aside', 'stash', 'push', '-u'), 'go', g='layers'))]
+def remotes(a):
+    br, r = top(a, 'Remotes')
+    if br is None: return r
+    L = [l.split() for l in git('remote', '-v')[1].split('\n') if l.endswith('(fetch)')]; hide = lambda u: re.sub(r'://[^/@]+@', '://', u)
+    def add():
+        v = a.ask('Add a remote', [('n', 'Name', False, 'origin' if not L else ''), ('u', 'Address', False, '')], 'Add')
+        if v: act(a, 'Added', 'remote', 'add', '--', v['n'].strip(), v['u'].strip()) if re.fullmatch(r'[\w.-]+', v['n'].strip()) and re.match(r'(https://|git@|ssh://)\S+$', v['u'].strip()) else a.say('Type a name and a full address')
+    def rm(n):
+        if a.ask(f'Remove {n}?', go='Remove', text='Only the link is removed. The project on the server stays.', red=True) is not None: act(a, 'Removed', 'remote', 'remove', n)
+    return r + [card(*[row(l[0], hide(l[1]), button('Fetch', lambda n=l[0]: act(a, 'Up to date', 'fetch', n)), button('', lambda n=l[0]: rm(n), g='trash'), g='globe') for l in L] or [row('No remotes yet', 'Add the address of your GitHub or GitLab project')]), box(False, 0, button('Add remote', add, 'go', g='plus'))]
+class G(App):
+    def start(s, page):
+        if page and os.path.isdir(page + '/.git'): R['d'] = os.path.abspath(page); conf.set(git_repo=R['d']); page = None
+        super().start(page)
+G('devzos-git', 'Git', [('changes', 'Changes', 'edit', changes), ('history', 'History', 'clock', history), ('branches', 'Branches', 'git', branches), ('stashes', 'Stashes', 'layers', stashes), ('remotes', 'Remotes', 'globe', remotes)], (1140, 740)).run(sys.argv)

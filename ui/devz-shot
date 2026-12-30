@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+# devzOS Screenshot: choose an area, a window or the whole screen. devz-shot screen = the whole screen at once
+import sys, time
+from devzui import *
+import cairo
+def save(px):
+    d = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser('~'); d += '/Screenshots'; os.makedirs(d, exist_ok=True); f = f'{d}/Screenshot {time.strftime("%Y-%m-%d %H-%M-%S")}.png'; px.savev(f, 'png', [], [])
+    Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_image(px); spawn('notify-send', '-i', f, 'Screenshot saved', os.path.basename(f) + '\nAlso copied, ready to paste'); [w.hide() for w in Gtk.Window.list_toplevels()]
+    cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD); cb.connect('owner-change', lambda *_: Gtk.main_quit()); GLib.timeout_add_seconds(180, Gtk.main_quit) # the copy lives as long as this program
+def grab(): r = Gdk.get_default_root_window(); return Gdk.pixbuf_get_from_window(r, 0, 0, r.get_width(), r.get_height())
+class Shot:
+    def __init__(s): s.mode, s.wait, s.sel, s.down, s.hov = 'area', 0, None, None, None; s.open()
+    def open(s):
+        s.px = grab(); s.w = cls(Gtk.Window(type=Gtk.WindowType.POPUP), 'devz'); s.w.move(0, 0); s.w.set_default_size(s.px.get_width(), s.px.get_height()); s.wins = [(f.x, f.y, f.width, f.height) for x in reversed(Gdk.Screen.get_default().get_window_stack() or []) if x.is_viewable() and x.get_type_hint() not in (Gdk.WindowTypeHint.DOCK, Gdk.WindowTypeHint.DESKTOP) for f in [x.get_frame_extents()]]
+        o = Gtk.Overlay(); s.da = Gtk.DrawingArea(); o.add(s.da); s.da.connect('draw', s.draw); s.bar = cls(box(False, 8, halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=120), 'shotbar'); o.add_overlay(s.bar); s.w.add(o); s.w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
+        for n, f in (('button-press-event', s.press), ('button-release-event', s.rel), ('motion-notify-event', s.move), ('key-press-event', s.key)): s.w.connect(n, f)
+        s.fill(); s.w.show_all(); s.grabkeys()
+    def grabkeys(s, n=0):
+        r = Gdk.Display.get_default().get_default_seat().grab(s.w.get_window(), Gdk.SeatCapabilities.ALL, True, Gdk.Cursor.new_from_name(Gdk.Display.get_default(), 'crosshair'), None, None)
+        if r != Gdk.GrabStatus.SUCCESS and n < 15: GLib.timeout_add(100, lambda: (s.grabkeys(n + 1), False)[1])
+    def fill(s): m = lambda k, t, g: button(t, lambda: s.set(k), *(['go'] if s.mode == k else []), g=g); refill(s.bar, [m('area', 'Area', 'grid'), m('window', 'Window', 'app'), m('screen', 'Screen', 'display'), button(f'{s.wait} s' if s.wait else '', s.delay, *(['go'] if s.wait else []), g='clock'), button('', Gtk.main_quit, g='close'), button('', s.take, 'go', g='camera')])
+    def set(s, m): s.mode = m; s.sel = (0, 0, s.px.get_width(), s.px.get_height()) if m == 'screen' else None; s.fill(); s.da.queue_draw()
+    def delay(s): s.wait = {0: 3, 3: 10, 10: 0}[s.wait]; s.fill()
+    def draw(s, w, c):
+        Gdk.cairo_set_source_pixbuf(c, s.px, 0, 0); c.paint(); c.set_source_rgba(.03, .05, .09, .62); W, H = s.px.get_width(), s.px.get_height(); r = s.sel or (s.hov if s.mode == 'window' else None); c.rectangle(0, 0, W, H)
+        if r: c.rectangle(*r); c.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        c.fill()
+        if r: c.rectangle(r[0] + 1, r[1] + 1, r[2] - 2, r[3] - 2); c.set_source_rgb(.48, .68, 1); c.set_line_width(2); c.stroke(); c.select_font_face('Figtree'); c.set_font_size(14); t = f'{int(r[2])} × {int(r[3])}'; x, y = r[0] + 4, min(r[1] + r[3] + 22, H - 8); c.set_source_rgb(.1, .13, .19); c.rectangle(x - 6, y - 16, c.text_extents(t).width + 14, 23); c.fill(); c.set_source_rgb(.87, .9, .95); c.move_to(x, y); c.show_text(t)
+    def at(s, x, y): return next(((max(a, 0), max(b, 0), min(a + w, s.px.get_width()) - max(a, 0), min(b + h, s.px.get_height()) - max(b, 0)) for a, b, w, h in s.wins if a <= x < a + w and b <= y < b + h), None)
+    def press(s, w, e):
+        if e.button != 1: return Gtk.main_quit()
+        if s.mode == 'area': s.down = (e.x_root, e.y_root); s.sel = None
+        elif s.mode == 'window' and s.hov: s.sel = s.hov; s.take()
+    def move(s, w, e):
+        if s.down: a, b = s.down; s.sel = (min(a, e.x_root), min(b, e.y_root), abs(a - e.x_root), abs(b - e.y_root)); s.da.queue_draw()
+        elif s.mode == 'window':
+            h = s.at(e.x_root, e.y_root)
+            if h != s.hov: s.hov = h; s.da.queue_draw()
+    def rel(s, w, e):
+        if s.down: s.down = None; s.sel = s.sel if s.sel and s.sel[2] > 5 and s.sel[3] > 5 else None; s.da.queue_draw()
+    def key(s, w, e): k = Gdk.keyval_name(e.keyval); k == 'Escape' and Gtk.main_quit(); k in ('Return', 'KP_Enter', 'space') and s.take(); return True
+    def take(s):
+        r = [int(x) for x in (s.sel or (0, 0, s.px.get_width(), s.px.get_height()))]; r[2:] = max(r[2], 1), max(r[3], 1)
+        def go(p): Gdk.Display.get_default().get_default_seat().ungrab(); s.w.hide(); save(p.new_subpixbuf(*r)); return False
+        if not s.wait: return go(s.px)
+        Gdk.Display.get_default().get_default_seat().ungrab(); s.w.hide(); GLib.timeout_add_seconds(s.wait, lambda: go(grab()))
+GLib.set_prgname('devzos-screenshot'); c = load_css(); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), c, 900)
+if 'screen' in sys.argv[1:]: save(grab())
+else: Shot()
+Gtk.main()

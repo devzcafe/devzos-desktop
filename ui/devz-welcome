@@ -1,0 +1,33 @@
+#!/usr/bin/python3 -I
+# devzOS Welcome: shown once after the first login. devz-welcome first = only if it was not shown yet
+import sys, pwd, shutil
+from devzui import *
+if 'first' in sys.argv[1:]:
+    if conf.get('welcomed'): sys.exit(0)
+    sys.argv.remove('first')
+KIT = os.path.exists('/etc/devzos/devkit'); GIT = bool(shutil.which('git')); N = [0]; me = pwd.getpwuid(os.getuid()); name = (me.pw_gecos.split(',')[0] or me.pw_name)
+def close(a): conf.set(welcomed='1'); a.win.destroy()
+def foot(a, *b): h = box(False, 6, *[cls(Gtk.Box(valign=Gtk.Align.CENTER), 'step', *(['on'] if i == N[0] else [])) for i in range(len(P))], margin_top=10); [h.pack_end(x, False, False, 0) for x in reversed(b)]; return h
+def go(a, d): N[0] += d; a.show('main')
+def top(lead, t, s): return box(False, 16, lead, box(True, 2, label(t, 'h1'), label(s, 'dim'), valign=Gtk.Align.CENTER), margin_bottom=8)
+def hello(a):
+    act = lambda u: text('systemctl', 'is-active', u) == 'active'; T = [('Apache', 'server', '#a8456b', act('apache2')), ('MySQL', 'db', '#1c6fb8', act('mariadb')), ('PHP 8.4', 'code', '#7463d8', act('php8.4-fpm'))] if KIT else []
+    T = [(n, g, c, 'Running' if o else 'Stopped') for n, g, c, o in T] + ([('phpMyAdmin', 'db', '#7463d8', 'Ready')] if KIT and os.path.isdir('/usr/share/phpmyadmin') else []) + ([('VS Code', 'code', '#1c6fb8', 'Ready')] if shutil.which('code') else []) + ([('Git', 'git', '#c0412f', 'Ready')] if GIT else [])
+    T += [('Files', 'folder', '#2f6fed', 'Ready'), ('Software', 'grid', '#2c8a55', 'Get more apps'), ('Settings', 'sliders', '#5b6885', 'Make it yours')][:max(0, 3 - len(T))]; nxt = button('Next', lambda: go(a, 1), 'go') if len(P) > 1 else button('Start', lambda: close(a), 'go')
+    cards = [card(cls(box(False, 12, badge(g, c, 22), box(True, 0, label(n), label(s, 'good' if s in ('Running', 'Ready') else 'dim'), valign=Gtk.Align.CENTER)), 'rw')) for n, g, c, s in T]
+    info = row('Your sites live in htdocs', 'Open them at localhost', button('Open localhost', lambda: desktop_open('http://localhost/'), g='globe')) if KIT else row('Want to build websites?', 'Get Apache, MySQL and PHP with one click', button('Open Software', lambda: spawn('devz-software'), g='grid'))
+    return [top(glyph('logo', 46), f'Welcome, {name}', 'Your computer is ready for code.' if KIT else 'Your computer is ready.'), grid(cards), card(info), card(row('Shortcuts', 'Super: start menu    Super+Tab: all windows    Super+E: files    Print: screenshot', g='keyboard')), foot(a, button('Skip', lambda: close(a), 'flat'), nxt)]
+def gitp(a):
+    cf = lambda k: text('git', 'config', '--global', k); n, e = Gtk.Entry(text=cf('user.name') or name, hexpand=True), latin(Gtk.Entry(text=cf('user.email'), placeholder_text='you@example.com', hexpand=True)); kf = os.path.expanduser('~/.ssh/id_ed25519'); hold = card()
+    def key():
+        if os.path.exists(kf + '.pub'): refill(hold, [row('Your key is ready', 'Paste it in GitHub or GitLab, SSH keys', button('Copy public key', lambda: (Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(open(kf + '.pub').read(), -1), a.say('Copied')), g='copy'))])
+        else: refill(hold, [row('Create a key', 'For GitHub and GitLab', button('Create', make, 'go'))])
+    def make(): os.makedirs(os.path.dirname(kf), 0o700, True); r = out('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', kf, '-C', f'{me.pw_name}@{os.uname().nodename}') if not os.path.exists(kf) else (1,); r[0] and a.say('It could not be made'); key()
+    def save(): [out('git', 'config', '--global', k, v.strip()) for k, v in (('user.name', n.get_text()), ('user.email', e.get_text())) if v.strip()]; cf('init.defaultBranch') or out('git', 'config', '--global', 'init.defaultBranch', 'main'); go(a, 1) if N[0] + 1 < len(P) else close(a)
+    key(); ed = [(k, t) for k, t in (('code --wait', 'VS Code'), ('mousepad --disable-server', 'Text Editor'), ('nano', 'Nano')) if shutil.which(k.split()[0])]
+    return [top(badge('git', '#c0412f', 28), 'Set up Git', 'Your name appears on every commit.'), grid([box(True, 6, label('Name', 'dim'), n), box(True, 6, label('Email', 'dim'), e)], 2), label('SSH key', 'h2'), hold, card(row('Main branch name', None, combo([('main', 'main'), ('master', 'master')], cf('init.defaultBranch') or 'main', lambda v: out('git', 'config', '--global', 'init.defaultBranch', v))), row('Editor for messages', None, combo(ed, cf('core.editor'), lambda v: out('git', 'config', '--global', 'core.editor', v)))), foot(a, button('Back', lambda: go(a, -1)), button('Next' if N[0] + 1 < len(P) else 'Finish', save, 'go'))]
+def site(a): return [top(badge('globe', '#c2542d', 28), 'Make your first site', 'You can add more in Devz Corner.'), card(row('Laravel, WordPress or plain PHP', 'With its own .test address and database', button('Make a site', lambda: (spawn('devz-devcenter', 'new'), close(a)), 'go', g='plus')), row('You already have a project?', 'Put its folder in htdocs and it appears by itself', button('Open htdocs', lambda: desktop_open(os.path.expanduser('~/htdocs'))))), foot(a, button('Back', lambda: go(a, -1)), button('Finish', lambda: close(a), 'go'))]
+P = [hello] + ([gitp] if GIT else []) + ([site] if KIT else [])
+class Wel(App):
+    def show(s, i): s.custom(P[N[0]])
+Wel('devzos-welcome', 'Welcome', [('main', 'Welcome', 'logo', hello)], (760, 540)).run(sys.argv)

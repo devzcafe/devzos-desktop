@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+# devzOS Photos: pictures in your folders as small views. The viewer opens one of them.
+import sys, hashlib, shutil
+from devzui import *
+P = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser('~/Pictures'); EXT = ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg'); TH = GLib.get_user_cache_dir() + '/devzos/photos'; FAV = CONF + '/favourites'
+def files(d, deep=True):
+    o = []
+    for r, ds, fs in os.walk(d): ds[:] = [x for x in ds if x[0] != '.'] if deep else []; o += [os.path.join(r, f) for f in fs if f.lower().endswith(EXT)]
+    return sorted(o, key=lambda f: -os.path.getmtime(f) if os.path.exists(f) else 0)
+def favs():
+    try: return [f for f in open(FAV, encoding='utf-8').read().split('\n') if os.path.exists(f)]
+    except OSError: return []
+def thumb(f):
+    t = f'{TH}/{hashlib.md5(f"{f}{os.path.getmtime(f)}".encode()).hexdigest()}.png'
+    if not os.path.exists(t):
+        os.makedirs(TH, exist_ok=True); W, H = 226, 142; w, h = GdkPixbuf.Pixbuf.get_file_info(f)[1:]; k = max(W / max(w, 1), H / max(h, 1)); p = GdkPixbuf.Pixbuf.new_from_file_at_scale(f, max(int(w * k + 1), W), max(int(h * k + 1), H), True).apply_embedded_orientation(); w, h = p.get_width(), p.get_height(); W, H = min(W, w), min(H, h); p.new_subpixbuf((w - W) // 2, (h - H) // 2, W, H).savev(t, 'png', [], [])
+    return t
+def page(get, title=None):
+    def b(a):
+        hold = box(True, 12); st = {'n': 60}; tok = a.tok = object()
+        def menu(e, f):
+            m = Gtk.Menu(); m.attach_to_widget(hold); fv = f in favs()
+            def fav(): l = favs(); l.remove(f) if fv else l.append(f); os.makedirs(CONF, exist_ok=True); open(FAV, 'w', encoding='utf-8').write('\n'.join(l)); a.again()
+            def bin_(): Gio.File.new_for_path(f).trash(None); a.say('Moved to the trash'); a.again()
+            for t, fn in (('Open', lambda: desktop_open(f)), ('Remove from favourites' if fv else 'Add to favourites', fav), ('Use as wallpaper', lambda: (shutil.copy(f, CONF + '/wallpaper-photo'), open(CONF + '/wallpaper', 'w').write(CONF + '/wallpaper-photo'), spawn('pkill', '-HUP', '-x', 'devz-shell'))), ('Show in Files', lambda: desktop_open(os.path.dirname(f))), ('Move to trash', bin_)): i = Gtk.MenuItem(label=t); i.connect('activate', lambda _, fn=fn: fn()); m.append(i)
+            m.show_all(); m.popup_at_pointer(e)
+        def fill():
+            fs = get(); ws = []; q = []
+            for f in fs[:st['n']]:
+                im = Gtk.Image(); im.set_size_request(226, 142); b_ = cls(Gtk.Button(), 'photo'); b_.add(box(True, 6, im, label(os.path.splitext(os.path.basename(f))[0], max_width_chars=22, margin_start=6, margin_bottom=4))); b_.connect('clicked', lambda _, f=f: desktop_open(f)); b_.connect('button-press-event', lambda _, e, f=f: e.button == 3 and (menu(e, f), True)[1]); ws.append(b_); q.append((f, im))
+            refill(hold, [grid(ws, 4)] + ([button(f'Show more ({len(fs) - st["n"]})', lambda: (st.update(n=st['n'] + 60), fill()))] if len(fs) > st['n'] else []) if ws else [card(row('No pictures here yet', 'Pictures from your Pictures folder appear here'))])
+            def work():
+                for f, im in q:
+                    if a.tok is not tok: return
+                    try: t = thumb(f)
+                    except Exception: continue
+                    GLib.idle_add(lambda im=im, t=t: (a.tok is tok and im.set_from_file(t), False)[1])
+            bg(work)
+        def imp():
+            f = Gtk.FileChooserDialog(title='Choose pictures', transient_for=a.win, action=Gtk.FileChooserAction.OPEN, select_multiple=True); f.add_buttons('Cancel', 0, 'Import', 1); r = f.run(); l = f.get_filenames(); f.destroy()
+            if r != 1: return
+            os.makedirs(P, exist_ok=True); n = 0
+            for x in l:
+                b_, e = os.path.splitext(os.path.basename(x)); t = f'{P}/{b_}{e}'; i = 2
+                while os.path.exists(t): t = f'{P}/{b_} {i}{e}'; i += 1
+                shutil.copy2(x, t); n += 1
+            a.say(f'{n} pictures added' if n > 1 else 'Picture added'); a.again()
+        fill(); return [head(button('Import', imp, g='plus')), hold]
+    return b
+App('devzos-photos', 'Photos', [('all', 'All photos', 'photo', page(lambda: files(P))), ('shots', 'Screenshots', 'camera', page(lambda: files(P + '/Screenshots'))), ('walls', 'Wallpapers', 'display', page(lambda: sorted(f for f in files(DATA, False) if os.path.basename(f).startswith('devzos-')))), ('fav', 'Favourites', 'star', page(favs))], (1120, 700)).run(sys.argv)

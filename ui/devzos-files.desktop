@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Your files and folders
+Exec=devz-files %U
+Icon=devzos-files
+Categories=System;
+Keywords=folder;file;home;manager;
+MimeType=inode/directory;x-scheme-handler/trash;
+StartupWMClass=devzos-files

@@ -1,0 +1,16 @@
+/* devz-terminal, only the look */
+window.terminal { background: @win; color: @fg; }
+.terminal decoration { box-shadow: none; border: none; border-radius: 0; margin: 0; padding: 0; }
+.terminal headerbar { background: @field; border: none; border-bottom: none; border-radius: 0; min-height: 44px; padding: 0 10px; box-shadow: none; }
+.terminal headerbar .name { font-weight: 600; margin: 0 10px 0 4px; }
+.terminal headerbar button { border: none; box-shadow: none; text-shadow: none; background: none; color: @fg2; padding: 0; }
+.terminal headerbar button.tab { border-radius: 9px; min-height: 28px; padding: 0 13px; }
+.terminal headerbar button.tab:hover, .terminal headerbar button.plus:hover { background: @card; }
+.terminal headerbar button.tab.on { background: @btn; color: @fg; }
+.terminal headerbar button.plus { border-radius: 9px; min-width: 28px; min-height: 28px; }
+.terminal headerbar button.wb { background: @btn; border-radius: 14px; min-width: 26px; min-height: 26px; }
+.terminal headerbar button.wb:hover { background: @hover; }
+.terminal .term { background: @win; } .terminal vte-terminal { padding: 16px 20px; }
+.terminal scrollbar, .terminal scrollbar trough { background: @win; border: none; } .terminal scrollbar slider { background: @line; border-radius: 4px; min-width: 6px; min-height: 40px; margin: 2px; border: none; }
+.terminal .dim, menu .dim { color: @dim; }
+.dlg { background: @win; color: @fg; } .dlg .h { font-size: 15px; font-weight: 600; } .dlg .dim { color: @dim; } .dlg button { background: @btn; color: @fg; border: none; box-shadow: none; border-radius: 17px; min-height: 32px; padding: 0 16px; } .dlg button.red { background: #c0412f; color: #fff; }

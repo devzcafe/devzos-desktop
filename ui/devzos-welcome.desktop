@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome
+Comment=First steps with devzOS
+Exec=devz-welcome
+Icon=devzos-welcome
+Categories=System;
+Keywords=help;start;shortcuts;
+StartupWMClass=devzos-welcome
