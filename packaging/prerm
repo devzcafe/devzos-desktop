@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+py3clean -p devzos-desktop || true
+[ "$1" = remove ] || exit 0
+update-alternatives --remove x-terminal-emulator /usr/bin/devz-terminal
+rm -f /usr/share/icons/devzOS/icon-theme.cache
+if dpkg-divert --list /etc/grub.d/10_linux | grep -q /usr/share/devzos/; then rm -f /etc/grub.d/10_linux; dpkg-divert --quiet --local --rename --remove /etc/grub.d/10_linux; fi

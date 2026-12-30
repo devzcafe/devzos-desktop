@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+# a copy of the boot menu that worked, from before the first devzOS
+if [ -f /boot/grub/grub.cfg ] && [ ! -f /var/backups/devzos/grub.cfg ]; then mkdir -p /var/backups/devzos; cp -p /boot/grub/grub.cfg /var/backups/devzos/grub.cfg; fi

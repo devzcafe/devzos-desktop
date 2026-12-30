@@ -1,0 +1,13 @@
+[org/xfce/mousepad/preferences/view]
+color-scheme='devzos'
+font-name='JetBrains Mono 11'
+use-default-monospace-font=false
+show-line-numbers=true
+highlight-current-line=true
+match-braces=true
+auto-indent=true
+tab-width=uint32 4
+
+[org/xfce/mousepad/preferences/window]
+statusbar-visible=true
+path-in-title=false

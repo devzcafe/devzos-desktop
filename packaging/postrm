@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+case $1 in
+remove) rm -rf /boot/grub/themes/devzos /var/lib/devzos; plymouth-set-default-theme details 2>/dev/null || true; update-initramfs -u || true; [ ! -f /boot/grub/grub.cfg ] || update-grub || true;;
+purge) sed -i '/devzos-prompt/d' /etc/skel/.bashrc 2>/dev/null || true; sed -i '/=devzos-files.desktop$/d' /etc/xdg/mimeapps.list 2>/dev/null || true; dconf update 2>/dev/null || true;;
+esac

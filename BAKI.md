@@ -46,3 +46,10 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 - [ ] Shob developer package (Apache, MariaDB, PHP, phpMyAdmin, Composer, Git, PostgreSQL, Python tools, Terraform, Bruno) ar /etc/devzos/devkit, firstboot
 - [ ] Home-er tool: ~/.nvm, ~/.venvs, ~/Notebooks, pipx, Godot, ~/.config/devzos/env
 - [ ] Bruno ar HashiCorp-er source file (/etc/apt/sources.list.d, /etc/apt/keyrings)
+
+## Update system
+- [x] .deb package (packaging/), laptop-e install, update, uninstall test
+- [ ] Public repo `packages`, nijer signing key (user banabe), GitHub Actions-e build
+- [ ] Repo-r thikana ar public key package-er bhitore; testing ar stable
+- [ ] Taskbar-e update prompt ar "ki notun"
+- [ ] devzOS-er nijer license thik kora (user bolbe)

@@ -24,7 +24,7 @@ do_theme(){ if isdark; then t=devzOS d=1 bg=181e2c fg=dfe6f3 br=2c3448; else t=d
   a=$(get accent ''); case $a in '#'[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) echo "@define-color accent $a;" > "$HOME/.config/gtk-3.0/gtk.css";; *) rm -f "$HOME/.config/gtk-3.0/gtk.css";; esac
   gsettings set org.xfce.mousepad.preferences.view color-scheme $([ $d = 1 ] && echo devzos || echo devzos-light) 2>/dev/null
   gsettings set org.gnome.desktop.interface color-scheme $([ $d = 1 ] && echo prefer-dark || echo prefer-light) 2>/dev/null; xset_conf $t
-  n="Theme=\"$t/default.theme\""; if [ "$(cat "$HOME/.icewm/theme" 2>/dev/null)" != "$n" ]; then echo "$n" > "$HOME/.icewm/theme"; [ "$ALL" ] || icesh restart 2>/dev/null; fi
+  n="Theme=\"$t/default.theme\""; if [ "$(cat "$HOME/.icewm/theme" 2>/dev/null)" != "$n" ]; then mkdir -p "$HOME/.icewm"; [ -f "$HOME/.icewm/theme" ] || [ "$t" != devzOS ] && r=1 || r=; echo "$n" > "$HOME/.icewm/theme"; [ "$r" ] && icesh restart 2>/dev/null; fi
   printf '[global]\nbackground = "#%s"\nforeground = "#%s"\nframe_color = "#%s"\n' $bg $fg $br > "$HOME/.config/dunst/dunstrc.d/10-look.conf"; do_notify; [ "$ALL" ] || pkill -HUP -u "$(id -u)" -x devz-shell; }
 do_notify(){ p=$(get notify_pos top-right); case $p in top-left|top-right|top-center|bottom-left|bottom-right|bottom-center) ;; *) p=top-right;; esac; o='(16, 16)'; case $p in bottom*) o='(16, 76)';; esac
   t=$(num notify_time 6); printf '[global]\norigin = %s\noffset = %s\n[urgency_low]\ntimeout = %s\n[urgency_normal]\ntimeout = %s\n' "$p" "$o" "$t" "$t" > "$HOME/.config/dunst/dunstrc.d/20-place.conf"
@@ -45,5 +45,5 @@ do_autostart(){ for f in "$HOME"/.config/autostart/*.desktop; do [ -f "$f" ] && 
 put(){ sed -i "/^$1=/d" "$F"; echo "$1=$2" >> "$F"; }
 do_dark(){ isdark && put theme light || put theme dark; do_theme; } # the two buttons in quick settings
 do_nightlight(){ [ "$(num night 0)" = 1 ] && put night 0 || put night 1; do_night now; }
-ALL=; if [ "$1" = all ]; then ALL=1; [ -f "$F" ] || printf '[devzos]\n' > "$F"; do_screen; do_theme; do_night; do_lock; do_input; do_keys; do_ibus; exit 0; fi
+ALL=; if [ "$1" = all ]; then ALL=1; [ -f "$F" ] || printf '[devzos]\n' > "$F"; cmp -s /usr/share/devzos/dunstrc "$HOME/.config/dunst/dunstrc" || cp /usr/share/devzos/dunstrc "$HOME/.config/dunst/dunstrc"; do_screen; do_theme; do_night; do_lock; do_input; do_keys; do_ibus; exit 0; fi
 while [ $# -gt 0 ]; do case $1 in theme|notify|screen|lock|input|keys|autostart|night|ibus|lang|dark|nightlight) do_$1;; night-now) do_night now;; esac; shift; done

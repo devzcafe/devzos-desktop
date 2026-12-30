@@ -23,8 +23,6 @@ $APT -y install $DESK $SYS $LANGS $APPS $INST || { echo "Install stopped, nothin
 timedatectl set-timezone Asia/Dhaka || no "time zone"
 hostnamectl set-hostname devzos && { grep -q "^127.0.1.1" /etc/hosts && sed -i 's/^127\.0\.1\.1.*/127.0.1.1\tdevzos/' /etc/hosts || printf '127.0.1.1\tdevzos\n' >> /etc/hosts; } || no "computer name"
 printf 'ALGO=zstd\nPERCENT=50\nPRIORITY=100\n' > /etc/default/zramswap; systemctl enable -q zramswap || no zram
-printf 'vm.swappiness=100\nvm.page-cluster=0\n' > /etc/sysctl.d/60-devzos.conf
-mkdir -p /etc/systemd/journald.conf.d; printf '[Journal]\nSystemMaxUse=50M\n' > /etc/systemd/journald.conf.d/devzos.conf
 systemctl enable -q lightdm NetworkManager bluetooth || no "services"; systemctl set-default -q graphical.target || no "graphical start"
 
 # ---- Wi-Fi: hand the saved network to NetworkManager. It takes over at the next restart, so the connection stays now.

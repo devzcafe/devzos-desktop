@@ -1,0 +1,9 @@
+[desktop/ibus/general]
+preload-engines=['xkb:us::eng','ibus-avro']
+engines-order=['xkb:us::eng','ibus-avro']
+
+[desktop/ibus/general/hotkey]
+triggers=@as []
+
+[desktop/ibus/panel]
+show-icon-on-systray=false
