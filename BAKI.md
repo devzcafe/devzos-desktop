@@ -53,3 +53,9 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 - [ ] Repo-r thikana ar public key package-er bhitore; testing ar stable
 - [ ] Taskbar-e update prompt ar "ki notun"
 - [ ] devzOS-er nijer license thik kora (user bolbe)
+
+## ISO
+- [x] iso/build-iso.sh: khali Debian 13 + devzos-desktop package, laptop-er kichu dhoke na. 1.0.0 = 1.1 GB (2026-12-31), Ventoy pendrive-e
+- [ ] Live boot: UEFI, Secure Boot, purano BIOS, Ventoy
+- [ ] ISO theke asol install, tarpor prothom boot
+- [ ] Browser ISO-te dewa hobe kina (firefox-esr 80 MB) - user bolbe

@@ -11,11 +11,11 @@ cc_ $R/usr/bin/devz-terminal terminal/devz-terminal.c vte-2.91 gtk+-3.0 & b=$!
 cc_ $R/usr/libexec/devz-greeter login/devz-greeter.c gtk+-3.0 liblightdm-gobject-1 x11 & c=$!
 wait $a; wait $b; wait $c
 for f in ui/devz ui/devz-*; do case $f in *-admin|*-apply|*-mkkeyring|*-env) i 755 usr/libexec $f;; *) i 755 usr/bin $f;; esac; done
-i 755 usr/libexec terminal/devz-hosts terminal/devz-askpass login/devz-greeter-run installer/devz-install-run; i 755 usr/bin installer/devz-installer
-i 644 usr/lib/python3/dist-packages ui/devzui.py; i 644 usr/share/polkit-1/actions ui/org.devzos.admin.policy; i 644 usr/lib/systemd/system installer/devzos-firstboot.service
+i 755 usr/libexec terminal/devz-hosts terminal/devz-askpass login/devz-greeter-run installer/devz-install-run installer/devz-live; i 755 usr/bin installer/devz-installer
+i 644 usr/lib/python3/dist-packages ui/devzui.py; i 644 usr/share/polkit-1/actions ui/org.devzos.admin.policy; i 644 usr/lib/systemd/system installer/devzos-firstboot.service installer/devzos-live.service
 i 644 usr/share/applications ui/*.desktop terminal/devzos-terminal.desktop; install -m644 ui/devzos-devcenter.desktop.in $D/devzos-devcenter.desktop; cp $D/devzos-devcenter.desktop $R/usr/share/applications/
 # ---- look
-cp -r assets/glyphs assets/glyphs-light assets/thumbs assets/devzos-*.png ui/colors-*.css ui/ui.css shell/shell.css shell/apps.conf terminal/terminal.css login/greeter.css ui/software.conf ui/profiles.conf installer/map.png home/dunstrc $D/
+cp -r assets/glyphs assets/glyphs-light assets/thumbs assets/devzos-*.png ui/colors-*.css ui/ui.css shell/shell.css shell/apps.conf terminal/terminal.css login/greeter.css ui/software.conf ui/profiles.conf installer/map.png installer/devzos-installer.desktop home/dunstrc $D/
 cp ui/localhost/* $D/localhost/; cp ui/keys/bruno.asc $D/keys/; mkdir -p $R/usr/share/icons; cp -r assets/icons/devzOS $R/usr/share/icons/
 i 644 usr/share/icewm/themes/devzOS assets/icewm/*; i 644 usr/share/icewm/themes/devzOS-light assets/icewm-light/*; i 644 usr/share/fonts/truetype/devzos fonts/*.ttf; i 644 usr/share/gtksourceview-4/styles gtk/styles/*.xml
 for v in dark:devzOS:gtk-contained-dark light:devzOS-light:gtk-contained; do IFS=: read -r c t f <<< "$v"; T=$R/usr/share/themes/$t; mkdir -p $T/gtk-3.0

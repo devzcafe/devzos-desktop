@@ -9,7 +9,9 @@ gb = lambda b: f'{b / 1e9:.0f} GB' if b >= 1e9 else f'{b / 1e6:.0f} MB'
 def disks():
     try: d = json.loads(text('lsblk', '-Jbpo', 'NAME,SIZE,TYPE,MODEL,FSTYPE,LABEL,MOUNTPOINT,PARTTYPE,RM,TRAN'))['blockdevices']
     except (ValueError, KeyError): return []
-    med = text('findmnt', '-no', 'SOURCE', '/run/live/medium'); return [x for x in d if x['type'] == 'disk' and not x['name'].startswith(('/dev/zram', '/dev/loop')) and not (med and med.startswith(x['name'])) and int(x['size']) > 8e9]
+    med = text('findmnt', '-no', 'SOURCE', '/run/live/medium').strip(); med = set(text('lsblk', '-nrspo', 'NAME', med).split()) if med.startswith('/dev/') else set() # the USB drive in use, also below Ventoy's own layer
+    mine = lambda x: x['name'] in med or any(c.get('label') in ('VTOYEFI', 'Ventoy') for c in x.get('children') or [])
+    return [x for x in d if x['type'] == 'disk' and not x['name'].startswith(('/dev/zram', '/dev/loop', '/dev/fd', '/dev/sr')) and not mine(x) and int(x['size']) > 8e9]
 def free(disk):
     f = [float(l.split(':')[3][:-3]) * 1048576 for l in out('parted', '-sm', disk, 'unit', 'MiB', 'print', 'free')[1].split('\n') if l.rstrip(';').endswith(':free')]; return max(f, default=0)
 class Inst(Gtk.Application):

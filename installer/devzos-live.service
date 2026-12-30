@@ -1,0 +1,11 @@
+[Unit]
+Description=devzOS live desktop
+ConditionKernelCommandLine=boot=live
+Before=display-manager.service
+After=local-fs.target systemd-sysusers.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/devz-live
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Only when started from the ISO: makes the user of the live desktop. Everything here is in memory and is never copied by the installer.
+grep -qw boot=live /proc/cmdline || exit 0
+umask 022; id live >/dev/null 2>&1 || useradd -m -s /bin/bash -c 'devzOS live' -G sudo,audio,video,plugdev,netdev,cdrom,dip live; passwd -qd live
+printf 'live ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/devzos-live; chmod 440 /etc/sudoers.d/devzos-live
+mkdir -p /etc/polkit-1/rules.d /etc/lightdm/lightdm.conf.d; printf 'polkit.addRule(function(action, subject) { if (subject.user == "live" && subject.local && subject.active) return polkit.Result.YES; });\n' > /etc/polkit-1/rules.d/00-devzos-live.rules
+printf '[Seat:*]\nautologin-user=live\nautologin-user-timeout=0\n' > /etc/lightdm/lightdm.conf.d/60-devzos-autologin.conf
+cp /usr/share/devzos/devzos-installer.desktop /usr/share/applications/; install -d -o live -g live /home/live/.config /home/live/.config/autostart /home/live/.config/devzos; cp /usr/share/devzos/devzos-installer.desktop /home/live/.config/autostart/
+printf '[devzos]\nwelcomed=1\nlock_min=0\nscreen_min=0\n' > /home/live/.config/devzos/settings.ini; chown -R live:live /home/live
