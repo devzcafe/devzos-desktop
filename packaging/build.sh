@@ -13,7 +13,7 @@ cc_ $R/usr/libexec/devz-auth login/devz-auth.c gtk+-3.0 gio-unix-2.0 & d=$!
 wait $a; wait $b; wait $c; wait $d
 for f in ui/devz ui/devz-*; do case $f in *-admin|*-apply|*-mkkeyring|*-env) i 755 usr/libexec $f;; *) i 755 usr/bin $f;; esac; done
 i 755 usr/libexec terminal/devz-hosts terminal/devz-askpass login/devz-greeter-run installer/devz-install-run installer/devz-live installer/devz-recovery; i 755 usr/bin installer/devz-installer
-i 644 usr/lib/python3/dist-packages ui/devzui.py; i 644 usr/share/polkit-1/actions ui/org.devzos.admin.policy; i 644 usr/lib/systemd/system installer/devzos-firstboot.service installer/devzos-live.service installer/devzos-recovery.service installer/devzos-recovery.target
+i 644 usr/lib/python3/dist-packages ui/devzui.py ui/devzart.py; i 644 usr/share/polkit-1/actions ui/org.devzos.admin.policy; i 644 usr/lib/systemd/system installer/devzos-firstboot.service installer/devzos-live.service installer/devzos-recovery.service installer/devzos-recovery.target
 i 644 usr/share/applications ui/*.desktop terminal/devzos-terminal.desktop; install -m644 ui/devzos-devcenter.desktop.in $D/devzos-devcenter.desktop; cp $D/devzos-devcenter.desktop $R/usr/share/applications/
 # ---- look
 cp -r assets/glyphs assets/glyphs-light assets/thumbs assets/devzos-*.png ui/colors-*.css ui/ui.css ui/stage.css shell/shell.css shell/apps.conf terminal/terminal.css login/greeter.css login/auth.css ui/software.conf ui/profiles.conf installer/map.png installer/devzos-installer.desktop home/dunstrc $D/
