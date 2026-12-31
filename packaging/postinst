@@ -9,11 +9,12 @@ grep -qs devzos-prompt /etc/skel/.bashrc || echo '[ -f /etc/profile.d/devzos-pro
 m=/etc/xdg/mimeapps.list; [ -f $m ] || echo '[Default Applications]' > $m
 for t in inode/directory x-scheme-handler/trash; do grep -q "^$t=" $m || sed -i "/^\[Default Applications\]/a $t=devzos-files.desktop" $m; done
 # Boot screens: only when they changed, because this is slow and a computer must always start
-new=$(cat $S/10_linux $S/theme/* /usr/share/plymouth/themes/devzos/* /etc/default/grub.d/devzos.cfg 2>/dev/null | sha256sum | cut -c1-64)
+new=$(cat $S/grub-part $S/menu.py $S/theme/*.* $S/theme/icons/* /usr/share/plymouth/themes/devzos/* /etc/default/grub.d/devzos.cfg 2>/dev/null | sha256sum | cut -c1-64)
 if [ "$new" != "$(cat /var/lib/devzos/boot.sum 2>/dev/null)" ]; then
-  rm -rf /boot/grub/themes/devzos.new; mkdir -p /boot/grub/themes/devzos.new /usr/share/devzos/grub; cp $S/theme/* /boot/grub/themes/devzos.new/; rm -rf /boot/grub/themes/devzos; mv /boot/grub/themes/devzos.new /boot/grub/themes/devzos
-  dpkg-divert --list /etc/grub.d/10_linux | grep -q . || dpkg-divert --quiet --local --rename --divert /usr/share/devzos/grub/10_linux --add /etc/grub.d/10_linux
-  install -m755 $S/10_linux /etc/grub.d/10_linux; plymouth-set-default-theme devzos || warn "the boot screen could not be set"
+  rm -rf /boot/grub/themes/devzos.new; mkdir -p /boot/grub/themes/devzos.new /usr/share/devzos/grub; cp -r $S/theme/* /boot/grub/themes/devzos.new/; rm -rf /boot/grub/themes/devzos; mv /boot/grub/themes/devzos.new /boot/grub/themes/devzos
+  for n in 10_linux 30_os-prober 30_uefi-firmware; do dpkg-divert --list /etc/grub.d/$n | grep -q . || dpkg-divert --quiet --local --rename --divert /usr/share/devzos/grub/$n --add /etc/grub.d/$n
+    [ ! -f /usr/share/devzos/grub/$n ] || install -m755 $S/grub-part /etc/grub.d/$n; done
+  plymouth-set-default-theme devzos || warn "the boot screen could not be set"
   g=/boot/grub/grub.cfg; ok=1; update-initramfs -u || ok=0
   if [ -f $g ]; then cp -p $g $g.devzos-old
     if update-grub >/dev/null 2>&1 && grub-script-check $g && grep -q "^menuentry 'devzOS'" $g && grep -q vmlinuz $g; then rm -f $g.devzos-old; else ok=0; mv $g.devzos-old $g; warn "the new boot menu was not right, the old one is kept"; fi; fi

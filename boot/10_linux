@@ -1,3 +1,0 @@
-#!/bin/sh
-# Debian's own menu maker, with devzOS names in the titles only
-/usr/share/devzos/grub/10_linux "$@" | sed -E "s#^(menuentry '[^']*) GNU/Linux#\1#; s#^submenu 'Advanced options for [^']*'#submenu 'Older kernels and recovery'#; s#^(\s+menuentry '[^']*) GNU/Linux, with Linux ([^' ]*)#\1, kernel \2#"

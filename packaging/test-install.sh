@@ -12,5 +12,5 @@ for c in icewm-session lightdm dunst xss-lock xsettingsd nft sshfs brightnessctl
 ok "terminal" [ "$(readlink -f /usr/bin/x-terminal-emulator)" = /usr/bin/devz-terminal ]; ok "login screen" grep -q devz-greeter /usr/share/lightdm/lightdm.conf.d/50-devzos.conf; ok "font" grep -q Figtree <(fc-list)
 ok "no web server or developer tools" none "$(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' apache2 mariadb-server php8.4-fpm nodejs git gcc 2>/dev/null | grep ^ii)"
 apt-get -y -qq -o Dpkg::Use-Pty=0 purge devzos-desktop >/tmp/log 2>&1; ok "remove" [ $? = 0 ] || tail -20 /tmp/log
-ok "nothing left behind" none "$(find /usr /etc /var/lib/devzos /boot -name '*devz*' -not -path '/usr/share/doc/*' 2>/dev/null; dpkg-divert --list | grep 10_linux)"
+ok "nothing left behind" none "$(find /usr /etc /var/lib/devzos /boot -name '*devz*' -not -path '/usr/share/doc/*' 2>/dev/null; dpkg-divert --list | grep devzos)"
 echo "packages: $(dpkg-query -W | wc -l)"; [ $bad = 0 ] && echo "ALL GOOD"; exit $bad

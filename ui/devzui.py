@@ -256,10 +256,10 @@ class Job:
             bg(w, end)
         admin('pkg', what, *root, done=step, line=line) if root else step(); c.tell()
 
-def load_css():
-    p = Gtk.CssProvider(); t = open(f'{DATA}/colors-{"dark" if is_dark() else "light"}.css').read(); a = conf.get('accent')
+def load_css(extra='', dark=None):
+    p = Gtk.CssProvider(); t = open(f'{DATA}/colors-{"dark" if (is_dark() if dark is None else dark) else "light"}.css').read(); a = conf.get('accent')
     if len(a) == 7 and a[0] == '#' and all(c in '0123456789abcdefABCDEF' for c in a[1:]): t += f'@define-color accent {a};\n'
-    p.load_from_data((t + open(f'{DATA}/ui.css').read()).encode()); return p
+    p.load_from_data((t + open(f'{DATA}/ui.css').read() + (open(f'{DATA}/{extra}').read() if extra else '')).encode()); return p
 
 class App(Gtk.Application):
     "pages: [(id, title, glyph, build)]; build(app) returns the list of widgets of that page"
@@ -320,3 +320,36 @@ class App(Gtk.Application):
             b.add(label(t)); e = Gtk.Entry(text=st or '', visibility=not secret, activates_default=True); b.add(e); es[k] = e
         h = box(False, 8, halign=Gtk.Align.END, margin_top=10); ok = button(go, lambda: d.response(1), 'red' if red else 'go'); h.add(button('Cancel', lambda: d.response(0))); h.add(ok); b.add(h); ok.set_can_default(True); ok.grab_default(); d.show_all()
         next(iter(es.values()), ok).grab_focus(); r = d.run(); v = {k: e.get_text() for k, e in es.items()}; d.destroy(); return v if r == 1 else None
+
+class Stage(Gtk.Overlay):
+    "fills the screen with the wallpaper; one card in the middle, and questions above it"
+    def __init__(s, win, shade=.42):
+        super().__init__(); s.win, s.shade, s.pic, s.asking = win, shade, None, None; m = Gdk.Display.get_default().get_primary_monitor() or Gdk.Display.get_default().get_monitor(0); g = m.get_geometry(); s.w, s.h = g.width, g.height
+        cls(win, 'devz', 'stage'); win.set_decorated(False); win.set_default_size(s.w, s.h); win.move(g.x, g.y); win.fullscreen(); s.mid = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER); a = Gtk.DrawingArea(); a.connect('draw', s.paint); s.add(a); s.add_overlay(s.mid)
+        s.note = Gtk.Revealer(halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=24, transition_duration=0); s.nl = Gtk.Label(); s.nl.set_line_wrap(True); s.nl.set_max_width_chars(80); s.note.add(cls(box(False, 0, s.nl), 'toast')); s.add_overlay(s.note); s.set_overlay_pass_through(s.note, True); win.add(s)
+    def paint(s, w, c):
+        W, H = w.get_allocated_width(), w.get_allocated_height()
+        if not s.pic or s.pic[0] != (W, H):
+            p = GdkPixbuf.Pixbuf.new_from_file(f'{DATA}/devzos-dark.png'); k = max(W / p.get_width(), H / p.get_height()); s.pic = ((W, H), p.scale_simple(round(p.get_width() * k), round(p.get_height() * k), GdkPixbuf.InterpType.BILINEAR))
+        q = s.pic[1]; Gdk.cairo_set_source_pixbuf(c, q, (W - q.get_width()) / 2, (H - q.get_height()) / 2); c.paint(); c.set_source_rgba(.055, .078, .133, s.shade); c.paint()
+    def place(s, w):
+        for c in s.mid.get_children(): s.mid.remove(c)
+        s.mid.add(w); s.mid.show_all(); s.win.set_focus(None)
+    def say(s, t, sec=5):
+        s.nl.set_text(t); s.note.set_reveal_child(True); s.note.show_all(); k = s._k = object(); GLib.timeout_add_seconds(sec, lambda: (s._k is k and s.note.set_reveal_child(False), False)[1])
+    def modal(s, inner, w=480, esc=None):
+        "a card above everything; close() takes it away"
+        s.close(); m = cls(Gtk.EventBox(), 'shade'); c = cls(box(True, 16, margin=0), 'bigcard'); inner.set_property('margin', 24); c.add(inner); c.set_size_request(w, -1); h = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER); h.add(c); m.add(h); s.add_overlay(m); s.asking = m; s.reorder_overlay(m, 1); s.mid.set_sensitive(False); s.esc = esc; m.show_all()
+    def close(s):
+        if s.asking: s.asking.destroy(); s.asking = None; s.mid.set_sensitive(True)
+    def ask(s, title, go, fn, text='', sub='', g='info', colour='#2f6fed', red=False, fields=(), back='Go back', extra=None):
+        "fields: [(key, label, secret, start)]; fn gets a dict and may return a text that says what is wrong"
+        es = {}; bad = label('', 'bad', wrap=True, no_show_all=True)
+        def ok(*_):
+            e = fn({k: e.get_text() for k, e in es.items()})
+            if isinstance(e, str): bad.set_text(e); bad.show()
+        ob = button(go, lambda: (s.close() if not es and not extra else None, ok()), 'big', 'red' if red else 'go'); b = cls(badge(g, colour, 24), 'big'); v = box(True, 14, box(False, 10, b, box(True, 0, label(title, 'h3'), *([label(sub, 'dim')] if sub else []), valign=Gtk.Align.CENTER)))
+        if text: v.add(label(text, 't15', wrap=True, max_width_chars=44))
+        for k, t, secret, st in fields: e = latin(Gtk.Entry(text=st or '', visibility=not secret)); e.connect('activate', ok); es[k] = e; v.add(box(True, 6, label(t, 'dim'), e))
+        if extra: v.add(extra)
+        v.add(bad); bk = button(back, s.close, 'big'); v.add(box(False, 8, bk, ob, halign=Gtk.Align.END)); s.modal(v); (next(iter(es.values())) if es else bk).grab_focus()

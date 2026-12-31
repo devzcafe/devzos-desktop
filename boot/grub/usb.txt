@@ -1,0 +1,17 @@
+# The menu of the USB drive (design 501): 7 lines
+title-text: ""
+desktop-image: "background.png"
+desktop-image-scale-method: "crop"
+desktop-color: "#0e1422"
+terminal-box: "sel_*.png"
+terminal-font: "Devz Mono Regular 16"
++ image { left = 50%-125 top = 50%-289 width = 250 height = 64 file = "logo.png" }
++ boot_menu {
+  left = 50%-280 top = 50%-202 width = 560 height = 388
+  item_font = "Devz Regular 16" selected_item_font = "Devz Semi Regular 16"
+  item_color = "#dfe6f3" selected_item_color = "#ffffff"
+  item_height = 24 item_padding = 0 item_spacing = 32 icon_width = 532 icon_height = 24 item_icon_space = -492
+  selected_item_pixmap_style = "sel_*.png" scrollbar = false
+}
++ image { left = 50%-203 top = 50%+214 width = 406 height = 25 file = "keys-usb.png" }
++ label { id = "__timeout__" left = 50%-280 top = 50%+264 width = 560 align = "center" font = "Devz Regular 15" color = "#9aa5bb" text = "Starts in %d seconds" }

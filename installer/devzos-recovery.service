@@ -1,0 +1,15 @@
+[Unit]
+Description=devzOS Recovery screen
+After=basic.target plymouth-start.service systemd-user-sessions.service
+Conflicts=display-manager.service getty@tty1.service
+[Service]
+Environment=HOME=/root XDG_RUNTIME_DIR=/run
+WorkingDirectory=/root
+ExecStartPre=-/usr/bin/plymouth quit
+ExecStart=/usr/bin/xinit /usr/libexec/devz-recovery -- :0 vt1 -keeptty -nolisten tcp
+# no picture on this screen: a plain root shell instead
+ExecStopPost=-/bin/sh -c '[ "$SERVICE_RESULT" = success ] || exec /usr/sbin/sulogin --force'
+StandardInput=tty
+StandardOutput=journal
+TTYPath=/dev/tty1
+TTYReset=yes

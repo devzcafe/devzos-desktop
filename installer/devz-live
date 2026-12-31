@@ -1,9 +1,17 @@
 #!/bin/sh
 # Only when started from the ISO: makes the user of the live desktop. Everything here is in memory and is never copied by the installer.
 grep -qw boot=live /proc/cmdline || exit 0
-umask 022; id live >/dev/null 2>&1 || useradd -m -s /bin/bash -c 'devzOS live' -G sudo,audio,video,plugdev,netdev,cdrom,dip live; passwd -qd live
+umask 022; word(){ sed -n "s/.*\b$1=\([A-Za-z_]*\).*/\1/p" /proc/cmdline; }
+g=; for x in sudo audio video plugdev netdev cdrom dip; do getent group $x >/dev/null && g=$g,$x; done
+id live >/dev/null 2>&1 || useradd -m -s /bin/bash -c 'devzOS live' -G "${g#,}" live; passwd -qd live
 printf 'live ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/devzos-live; chmod 440 /etc/sudoers.d/devzos-live
 mkdir -p /etc/polkit-1/rules.d /etc/lightdm/lightdm.conf.d; printf 'polkit.addRule(function(action, subject) { if (subject.user == "live" && subject.local && subject.active) return polkit.Result.YES; });\n' > /etc/polkit-1/rules.d/00-devzos-live.rules
 printf '[Seat:*]\nautologin-user=live\nautologin-user-timeout=0\n' > /etc/lightdm/lightdm.conf.d/60-devzos-autologin.conf
-cp /usr/share/devzos/devzos-installer.desktop /usr/share/applications/; install -d -o live -g live /home/live/.config /home/live/.config/autostart /home/live/.config/devzos; cp /usr/share/devzos/devzos-installer.desktop /home/live/.config/autostart/
-printf '[devzos]\nwelcomed=1\nlock_min=0\nscreen_min=0\n' > /home/live/.config/devzos/settings.ini; chown -R live:live /home/live
+l=$(word devzos.lang); case $l in bn_BD) echo LANG=bn_BD > /etc/default/locale;; esac # the other languages are made while installing
+# "Install devzOS" is on the desktop, first in the Start menu and on the taskbar. With "Install devzOS" in the boot menu it opens by itself
+cp /usr/share/devzos/devzos-installer.desktop /usr/share/applications/; update-desktop-database -q 2>/dev/null
+c=/home/live/.config; install -d -o live -g live $c $c/autostart $c/devzos
+if grep -qw devzos.install /proc/cmdline; then cp /usr/share/devzos/devzos-installer.desktop $c/autostart/
+else printf '[Desktop Entry]\nType=Application\nName=devzOS live\nExec=notify-send -t 15000 -i devzos-installer "You are trying devzOS" "To put it on this computer, open Install devzOS on the desktop or the taskbar."\n' > $c/autostart/devzos-live.desktop; fi
+if grep -qw persistence /proc/cmdline && ! grep -q ' /run/live/persistence' /proc/mounts; then printf '[Desktop Entry]\nType=Application\nName=devzOS saved changes\nExec=notify-send -t 20000 -i devzos-installer "Changes are not saved" "No partition with the name persistence was found on the USB drive."\n' > $c/autostart/devzos-keep.desktop; fi
+[ -f $c/devzos/settings.ini ] || printf '[devzos]\nwelcomed=1\nlock_min=0\nscreen_min=0\n' > $c/devzos/settings.ini; chown -R live:live /home/live

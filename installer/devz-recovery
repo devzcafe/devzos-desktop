@@ -1,0 +1,63 @@
+#!/usr/bin/python3 -I
+# devzOS Recovery (design 505): the only program that runs when "Recovery mode" is chosen in the boot menu. Works as root. --demo changes nothing
+import sys, glob, pwd, shutil
+from devzui import *
+DEMO = '--demo' in sys.argv; UEFI = os.path.isdir('/sys/firmware/efi')
+os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
+def sh(*steps):
+    "run one after the other; (True, '') or (False, what went wrong)"
+    if DEMO: import time; time.sleep(1); return True, ''
+    for a in steps:
+        r = subprocess.run(a, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env={**os.environ, 'DEBIAN_FRONTEND': 'noninteractive', 'LC_ALL': 'C'})
+        if r.returncode: return False, (r.stdout.strip().split('\n') or [''])[-1][:300] or f'{a[0]} stopped'
+    return True, ''
+def startup():
+    def w():
+        sh(('mount', '-a')); root = text('findmnt', '-no', 'SOURCE', '/')
+        if UEFI: g = ('grub-install', '--target=x86_64-efi', '--efi-directory=/boot/efi', '--bootloader-id=devzOS')
+        else:
+            d = [l.split() for l in text('lsblk', '-snrpo', 'NAME,TYPE', root).split('\n')]; d = [x[0] for x in d if len(x) > 1 and x[1] == 'disk']
+            if not d and not DEMO: return False, 'The disk was not found'
+            g = ('grub-install', '--target=i386-pc', (d or [''])[0])
+        return sh(g, ('update-initramfs', '-u', '-k', 'all'), ('update-grub',))
+    work('Repairing startup', w, 'Startup is repaired. Restart now.')
+def disk():
+    def go(_): # e2fsck looks at the whole disk when the start counter is above its limit; Debian does that before / is mounted, and the counter begins again
+        if DEMO: return ST.say('Not in the demo')
+        src = text('findmnt', '-no', 'SOURCE', '/'); ok, m = sh(('tune2fs', '-c', '30', '-C', '31', src)); spawn('systemctl', 'reboot') if ok else ST.say('It did not work: ' + m, 9)
+    ST.ask('Check the disk', 'Restart and check', go, 'The computer restarts and checks the disk before devzOS starts. It can take a few minutes.', g='disk', colour='#0f8a83')
+def graphics():
+    def w():
+        if DEMO: return sh()
+        b = '/var/backups/devzos/graphics'; os.makedirs(b, exist_ok=True)
+        for f in ['/etc/X11/xorg.conf'] + glob.glob('/etc/X11/xorg.conf.d/*.conf'): os.path.exists(f) and shutil.move(f, os.path.join(b, os.path.basename(f)))
+        for u in pwd.getpwall(): # the screen size kept in Settings
+            f = u.pw_dir + '/.config/devzos/settings.ini'
+            if 1000 <= u.pw_uid < 60000 and os.path.isfile(f) and not os.path.islink(f): sh(('runuser', '-u', u.pw_name, '--', 'sed', '-i', '/^xrandr=/d; /^scale=/d', f))
+        return True, ''
+    work('Resetting graphics', w, 'Graphics are back to the default.')
+def password():
+    us = [u.pw_name for u in pwd.getpwall() if 1000 <= u.pw_uid < 60000]
+    if not us: return ST.say('There is no user on this computer')
+    who = [us[0]]; c = combo([(u, u) for u in us], us[0], lambda v: who.__setitem__(0, v))
+    def go(v):
+        if len(v['a']) < 4: return 'The password needs 4 letters or more'
+        if v['a'] != v['b']: return 'The two passwords are not the same'
+        ST.close()
+        if DEMO: return ST.say('The password is changed')
+        r = subprocess.run(['chpasswd'], input=f"{who[0]}:{v['a']}\n", text=True, capture_output=True); ST.say('The password is changed. Saved passwords stay locked with the old one.' if not r.returncode else 'It was not changed: ' + r.stderr.strip()[-200:], 9)
+    ST.ask('Reset password', 'Change', go, g='user', colour='#b5791c', fields=[('a', 'New password', True, ''), ('b', 'Again', True, '')], extra=box(True, 6, label('User', 'dim'), c))
+def packages(): work('Fixing packages', lambda: sh(('dpkg', '--configure', '-a'), ('apt-get', '-y', '-f', 'install'), ('update-grub',)), 'The packages are in order.')
+def terminal(): spawn('devz-terminal') if not DEMO else ST.say('Not in the demo')
+def work(t, w, good):
+    ST.modal(box(True, 14, label(t, 'h3'), label('Do not switch the computer off.', 'dim'))); bg(w, lambda r: (ST.close(), ST.say(good if r and r[0] else 'It did not work: ' + (r[1] if r else 'something went wrong'), 12)))
+CARDS = [('restart', '#2f6fed', 'Repair startup', 'Fix the boot loader', startup), ('disk', '#0f8a83', 'Check the disk', 'Find and fix errors', disk), ('display', '#7463d8', 'Reset graphics', 'Back to the default driver', graphics),
+         ('user', '#b5791c', 'Reset password', 'Choose a new one', password), ('refresh', '#2c8a55', 'Fix packages', 'Finish broken updates', packages), ('terminal', '#44526f', 'Open a terminal', 'Root shell', terminal)]
+if not DEMO: spawn('icewm'); subprocess.run(['mount', '-o', 'remount,rw', '/'], capture_output=True)
+GLib.set_prgname('devz-recovery'); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), load_css('stage.css', True), 900)
+W = Gtk.Window(title='Recovery'); W.connect('delete-event', lambda *_: not DEMO); ST = Stage(W, .86)
+def card_(g, c, t, u, f): b = pick(t, u, False, f, box(False, 0, badge(g, c, 20))); b.set_size_request(313, 114); return b
+G = Gtk.Grid(column_spacing=14, row_spacing=14, margin_top=20, margin_bottom=14); [G.attach(card_(*x), i % 2, i // 2, 1, 1) for i, x in enumerate(CARDS)]
+off = lambda what: (lambda: ST.say('Not in the demo') if DEMO else spawn('systemctl', what))
+ST.place(box(True, 8, label('Recovery', 'h1'), label('Your files stay where they are.', 'lead'), G, box(False, 10, button('Restart', off('reboot'), 'big', 'go', g='restart'), button('Shut down', off('poweroff'), 'big', g='power'))))
+W.show_all(); W.set_focus(None); Gtk.main()

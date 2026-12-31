@@ -1,0 +1,5 @@
+#!/bin/sh
+# Debian's own menu makers (10_linux, 30_os-prober, 30_uefi-firmware), with devzOS lines. If menu.py cannot read the text, Debian's menu is used as it is.
+n=$(basename "$0"); t=$(mktemp) || exec "/usr/share/devzos/grub/$n" "$@"; trap 'rm -f "$t"' EXIT
+LC_ALL=C LANGUAGE=C LANG=C "/usr/share/devzos/grub/$n" "$@" > "$t" || exit $?
+python3 -I /usr/share/devzos/boot/menu.py "$n" "$t" || cat "$t"

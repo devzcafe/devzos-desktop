@@ -26,13 +26,18 @@ printf 'en_US.UTF-8 UTF-8\nbn_BD UTF-8\n' | while read -r l; do sed -i "s/^# *\(
 printf 'XKBMODEL="pc105"\nXKBLAYOUT="us"\nXKBVARIANT=""\nXKBOPTIONS=""\nBACKSPACE="guess"\n' > $T/etc/default/keyboard; printf 'ALGO=zstd\nPERCENT=50\nPRIORITY=100\n' > $T/etc/default/zramswap
 in_ systemctl enable -q lightdm NetworkManager bluetooth zramswap systemd-timesyncd devzos-live.service; in_ systemctl set-default -q graphical.target; in_ passwd -ql root
 P 58 "Start-up files"; in_ update-initramfs -u 2>&1 | grep -iE "error|fail" || true
+# the memory test is only on the USB drive, not in the system
+in_ sh -c 'cd /tmp && apt-get -q download memtest86+ && dpkg-deb -x memtest86+_*.deb mt' >/dev/null; cp $T/tmp/mt/boot/m*x64* $W/memtest; [ -s $W/memtest ]
+# ---- the installer must be there and able to open
+for f in usr/bin/devz-installer usr/libexec/devz-install-run usr/libexec/devz-live usr/share/devzos/devzos-installer.desktop usr/share/devzos/stage.css usr/bin/gio; do [ -s $T/$f ] || { echo "Missing in the image: $f"; exit 1; }; done
+in_ python3 -I -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import GdkPixbuf; GdkPixbuf.Pixbuf.new_from_file("/usr/share/devzos/glyphs/logo.svg")'
 # ---- nothing of this work stays inside
 in_ apt-get clean 2>/dev/null & umount $T/var/cache/apt/archives; wait || true; off
 rm -rf $T/var/lib/apt/lists/* $T/tmp/* $T/var/tmp/* $T/run/* $T/var/log/{apt,*.log} $T/var/cache/debconf/*-old $T/usr/sbin/policy-rc.d $T/etc/resolv.conf $T/root/.[a-z]*_history $T/var/lib/systemd/random-seed $T/etc/ssh/ssh_host_* $T/var/lib/dbus/machine-id; mkdir -p $T/var/lib/apt/lists/partial $T/var/log/apt; : > $T/etc/machine-id
 in_ dpkg-query -W > $O/packages.txt; cp $T/boot/vmlinuz-* $I/live/vmlinuz; cp $T/boot/initrd.img-* $I/live/initrd
 P 60 "Compressing"; mksquashfs $T $I/live/filesystem.squashfs -comp zstd -Xcompression-level 15 -b 512K -noappend -no-xattrs -percentage 2>/dev/null | tr '\r' '\n' | while read -r x; do case $x in ''|*[!0-9]*) ;; *) echo "$((60 + x*34/100)) Compressing, $x%" > $O/progress;; esac; done
 [ -s $I/live/filesystem.squashfs ]; du -sx --block-size=1 $T | cut -f1 > $I/live/filesystem.size
-P 95 "Boot menu"; echo "devzOS $V amd64" > $I/.disk/info; G=$I/boot/grub; cp -r $T/usr/share/devzos/boot/theme $G/theme; cp -r $T/usr/lib/grub/i386-pc $G/; mkdir -p $G/x86_64-efi; cp $T/usr/lib/grub/x86_64-efi/*.{mod,lst} $G/x86_64-efi/; cp $T/usr/share/grub/unicode.pf2 $G/; cp $H/grub.cfg $G/grub.cfg
+P 95 "Boot menu"; echo "devzOS $V amd64" > $I/.disk/info; G=$I/boot/grub; cp -r $T/usr/share/devzos/boot/theme $G/theme; cp -r $T/usr/lib/grub/i386-pc $G/; mkdir -p $G/x86_64-efi; cp $T/usr/lib/grub/x86_64-efi/*.{mod,lst} $G/x86_64-efi/; cp $T/usr/share/grub/unicode.pf2 $G/; mv $G/theme/usb.txt $G/theme/theme.txt; mv $W/memtest $I/boot/memtest; cp $H/grub.cfg $G/grub.cfg
 printf 'search --no-floppy --set=root --file /live/filesystem.squashfs\nset prefix=($root)/boot/grub\nconfigfile ($root)/boot/grub/grub.cfg\n' > $W/early.cfg
 grub-mkimage -d $T/usr/lib/grub/i386-pc -O i386-pc-eltorito -p /boot/grub -c $W/early.cfg -o $G/bios.img biosdisk iso9660 part_msdos part_gpt search search_fs_file configfile normal
 E=$W/efi.img; cp $T/usr/lib/shim/shimx64.efi.signed $I/EFI/BOOT/BOOTX64.EFI; cp $T/usr/lib/shim/mmx64.efi.signed $I/EFI/BOOT/mmx64.efi; cp $T/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed $I/EFI/BOOT/grubx64.efi; cp $W/early.cfg $I/EFI/BOOT/grub.cfg

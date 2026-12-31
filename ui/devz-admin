@@ -19,7 +19,7 @@ repo(){ case $1 in
   dotnet) key https://packages.microsoft.com/keys/microsoft-2025.asc /etc/apt/keyrings/microsoft-2025.asc; printf 'Types: deb\nURIs: https://packages.microsoft.com/debian/13/prod\nSuites: trixie\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/microsoft-2025.asc\n' > /etc/apt/sources.list.d/microsoft-prod.sources;;
   esac; }
 sites(){ # one .test address for each folder in ~/htdocs; only the names are taken from there
-  c=/etc/apache2/sites-available/devzos-sites.conf; { echo '# Written by devzOS Devz Corner'; find "$W" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -Ex '[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?' | sort | while read -r n; do [ "$1" = names ] && continue; d=$W/$n; [ -d "$d/public" ] && d=$d/public
+  c=/etc/apache2/sites-available/devzos-sites.conf; { echo '# Written by devzOS Devz Corner'; find "$W/" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -Ex '[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?' | sort | while read -r n; do [ "$1" = names ] && continue; d=$W/$n; [ -d "$d/public" ] && d=$d/public
     printf '<VirtualHost *:80>\n  ServerName %s.test\n  DocumentRoot "%s"\n</VirtualHost>\n' "$n" "$d"; done; } > $c.new && mv $c.new $c
   sed -i '/# devzOS sites/d' /etc/hosts; sed -n 's/^  ServerName \(.*\)/127.0.0.1\t\1\t# devzOS sites/p' $c >> /etc/hosts; systemctl -q is-active apache2 && systemctl reload apache2; true; }
 pg_on(){ [ -n "$ME" ] && [ "$ME" != root ] || die "No user"; systemctl start postgresql; i=0; until runuser -u postgres -- psql -qAtc 'select 1' >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 30 ] || die "PostgreSQL does not answer"; sleep .5; done
@@ -70,8 +70,8 @@ power) c=/sys/devices/system/cpu; max=$(cat $c/cpu0/cpufreq/cpuinfo_max_freq) ||
   mkdir -p /etc/devzos; echo "$1" > /etc/devzos/power; systemd-tmpfiles --create /etc/tmpfiles.d/devzos-power.conf;;
 autologin) onoff "$1"; f=/etc/lightdm/lightdm.conf.d/60-devzos-autologin.conf; if [ "$1" = on ]; then [ -n "$ME" ] && [ "$ME" != root ] || die "No user"; printf '[Seat:*]\nautologin-user=%s\n' "$ME" > $f; else rm -f $f; fi;;
 hostname) echo "$1" | grep -Eqx '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?' || die "Use small letters, numbers and -"; o=$(hostname); hostnamectl set-hostname "$1" && { sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$1/" /etc/hosts; grep -q '^127\.0\.1\.1' /etc/hosts || printf '127.0.1.1\t%s\n' "$1" >> /etc/hosts; };;
-locale) for l in "$1" "$2"; do case $l in en_US|en_GB|bn_BD) ;; *) die "Unknown language";; esac; sed -i "s/^# *\($l\(.UTF-8\)\? UTF-8\)/\1/" /etc/locale.gen; done; locale-gen >/dev/null || die "Could not make the language"
-  s(){ [ "$1" = bn_BD ] && echo bn_BD || echo "$1.UTF-8"; }; a=$(s "$1"); b=$(s "$2"); update-locale LANG=$a LC_TIME=$b LC_NUMERIC=$b LC_MONETARY=$b LC_PAPER=$b;;
+locale) for l in "$1" "$2"; do case $l in en_US|en_GB|bn_BD|hi_IN|ar_SA|es_ES|fr_FR|zh_CN) ;; *) die "Unknown language";; esac; sed -i "s/^# *\($l\(.UTF-8\)\? UTF-8\)/\1/" /etc/locale.gen; done; locale-gen >/dev/null || die "Could not make the language"
+  s(){ case $1 in bn_BD|hi_IN) echo "$1";; *) echo "$1.UTF-8";; esac; }; a=$(s "$1"); b=$(s "$2"); update-locale LANG=$a LC_TIME=$b LC_NUMERIC=$b LC_MONETARY=$b LC_PAPER=$b;;
 service) case $1 in ssh|bluetooth|cups|apache2|mariadb|redis-server|postgresql|docker|memcached|php[0-9].[0-9]-fpm) ;; *) die "Not allowed";; esac
   case $2 in on) systemctl enable -q --now "$1";; off) systemctl disable -q --now "$1"; case $1 in cups) systemctl stop cups.socket cups.path 2>/dev/null; true;; esac;; start|stop|restart|reload) systemctl "$2" "$1";; *) die "Unknown action";; esac;;
 refresh) apt-get -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=60 update;;

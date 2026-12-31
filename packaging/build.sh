@@ -11,11 +11,11 @@ cc_ $R/usr/bin/devz-terminal terminal/devz-terminal.c vte-2.91 gtk+-3.0 & b=$!
 cc_ $R/usr/libexec/devz-greeter login/devz-greeter.c gtk+-3.0 liblightdm-gobject-1 x11 & c=$!
 wait $a; wait $b; wait $c
 for f in ui/devz ui/devz-*; do case $f in *-admin|*-apply|*-mkkeyring|*-env) i 755 usr/libexec $f;; *) i 755 usr/bin $f;; esac; done
-i 755 usr/libexec terminal/devz-hosts terminal/devz-askpass login/devz-greeter-run installer/devz-install-run installer/devz-live; i 755 usr/bin installer/devz-installer
-i 644 usr/lib/python3/dist-packages ui/devzui.py; i 644 usr/share/polkit-1/actions ui/org.devzos.admin.policy; i 644 usr/lib/systemd/system installer/devzos-firstboot.service installer/devzos-live.service
+i 755 usr/libexec terminal/devz-hosts terminal/devz-askpass login/devz-greeter-run installer/devz-install-run installer/devz-live installer/devz-recovery; i 755 usr/bin installer/devz-installer
+i 644 usr/lib/python3/dist-packages ui/devzui.py; i 644 usr/share/polkit-1/actions ui/org.devzos.admin.policy; i 644 usr/lib/systemd/system installer/devzos-firstboot.service installer/devzos-live.service installer/devzos-recovery.service installer/devzos-recovery.target
 i 644 usr/share/applications ui/*.desktop terminal/devzos-terminal.desktop; install -m644 ui/devzos-devcenter.desktop.in $D/devzos-devcenter.desktop; cp $D/devzos-devcenter.desktop $R/usr/share/applications/
 # ---- look
-cp -r assets/glyphs assets/glyphs-light assets/thumbs assets/devzos-*.png ui/colors-*.css ui/ui.css shell/shell.css shell/apps.conf terminal/terminal.css login/greeter.css ui/software.conf ui/profiles.conf installer/map.png installer/devzos-installer.desktop home/dunstrc $D/
+cp -r assets/glyphs assets/glyphs-light assets/thumbs assets/devzos-*.png ui/colors-*.css ui/ui.css ui/stage.css shell/shell.css shell/apps.conf terminal/terminal.css login/greeter.css ui/software.conf ui/profiles.conf installer/map.png installer/devzos-installer.desktop home/dunstrc $D/
 cp ui/localhost/* $D/localhost/; cp ui/keys/bruno.asc $D/keys/; mkdir -p $R/usr/share/icons; cp -r assets/icons/devzOS $R/usr/share/icons/
 i 644 usr/share/icewm/themes/devzOS assets/icewm/*; i 644 usr/share/icewm/themes/devzOS-light assets/icewm-light/*; i 644 usr/share/fonts/truetype/devzos fonts/*.ttf; i 644 usr/share/gtksourceview-4/styles gtk/styles/*.xml
 for v in dark:devzOS:gtk-contained-dark light:devzOS-light:gtk-contained; do IFS=: read -r c t f <<< "$v"; T=$R/usr/share/themes/$t; mkdir -p $T/gtk-3.0
@@ -28,8 +28,8 @@ s(){ mkdir -p "$R/$(dirname "$1")"; printf "$2" > "$R/$1"; }
 s usr/lib/systemd/logind.conf.d/50-devzos.conf '[Login]\nHandlePowerKey=ignore\n'; s usr/lib/systemd/journald.conf.d/50-devzos.conf '[Journal]\nSystemMaxUse=50M\n'; s usr/lib/sysctl.d/60-devzos.conf 'vm.swappiness=100\nvm.page-cluster=0\n'
 s usr/share/lightdm/lightdm.conf.d/50-devzos.conf '[Seat:*]\ngreeter-session=devz-greeter\nuser-session=icewm-session\ngreeter-hide-users=false\n'; s usr/share/xgreeters/devz-greeter.desktop '[Desktop Entry]\nName=devzOS login\nExec=/usr/libexec/devz-greeter-run\nType=Application\n'
 # ---- boot: kept in /usr/share, put in place by postinst
-G=usr/share/devzos/boot; i 644 $G/theme boot/grub/*; i 755 $G boot/10_linux; i 644 usr/share/plymouth/themes/devzos boot/plymouth/*; i 644 etc/default/grub.d packaging/files/devzos.cfg
-grub-mkfont -s 20 -n Devz -o $R/$G/theme/f20.pf2 fonts/Figtree-Medium.ttf; grub-mkfont -s 16 -n Devz -o $R/$G/theme/f16.pf2 fonts/Figtree-Regular.ttf; grub-mkfont -s 16 -n "Devz Mono" -o $R/$G/theme/m16.pf2 "$(fc-match -f '%{file}' 'JetBrains Mono:style=Regular')"
+G=usr/share/devzos/boot; i 644 $G/theme boot/grub/*.*; i 755 $G boot/grub-part; i 644 $G boot/menu.py; i 644 $G/theme/icons boot/grub/icons/*.png; i 644 usr/share/plymouth/themes/devzos boot/plymouth/*; i 644 etc/default/grub.d packaging/files/devzos.cfg
+mkf(){ grub-mkfont -s "$1" -n "$2" -o "$R/$G/theme/$3.pf2" "$4"; }; mkf 16 Devz r16 fonts/Figtree-Regular.ttf; mkf 16 'Devz Semi' b16 fonts/Figtree-SemiBold.ttf; mkf 15 Devz r15 fonts/Figtree-Regular.ttf; mkf 16 'Devz Mono' m16 "$(fc-match -f '%{file}' 'JetBrains Mono:style=Regular')"
 # ---- papers and control files
 mkdir -p $R/usr/share/doc/devzos-desktop; gzip -9n < packaging/changelog > $R/usr/share/doc/devzos-desktop/changelog.gz
 { printf 'devzOS Desktop, Copyright 2026 DevzCafe\n\nThe font Figtree (/usr/share/fonts/truetype/devzos and the GRUB fonts):\n\n'; cat fonts/OFL.txt; } > $R/usr/share/doc/devzos-desktop/copyright

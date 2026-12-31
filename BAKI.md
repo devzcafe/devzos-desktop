@@ -11,7 +11,8 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 ## B. Developer
 - [x] Developer profile 15 ta (Devz Corner > Environments, ar Installer-e internet thakle)
 - [x] 201-207-er Flutter ar Node (nvm)
-- [ ] 201-207: Mailpit, ek shathe koyekta PHP, HTTPS, Laravel installer
+- [x] Mailpit (Devz Corner ar installer)
+- [ ] 201-207: ek shathe koyekta PHP, HTTPS, Laravel installer
 - [ ] 208: VS Code-er devzOS theme
 - [ ] 210-212: phpMyAdmin-er devzOS theme
 ## C. App
@@ -27,8 +28,10 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 - [ ] 412 user-er chhobi, guest, developer access | 413 ditiyo bhasha, currency, spelling | 415 clipboard history
 - [ ] 417 printer queue, option, share | 418 notun version-er khobor | 419 location ityadi
 ## E. Boot, login, installer
-- [ ] 504 boot details | 505 Recovery screen
-- [ ] 601 release notes | 602 Probhat | 603 install-er shomoy update | 606 partition table | 607 web folder, MySQL password | 608 chhobi
+- [x] 501, 502, 503, 505, 709: boot menu, start screen, Recovery (code; asol boot-e dekha baki)
+- [x] 601-614: installer notun kore. Disk: Erase everything (auto, recommended), Install alongside (auto, khali jayga lage), Custom
+- [ ] 504 boot details (Esc chaple Debian-er shada lekha ashe)
+- [ ] Install alongside: Windows partition nijei chhoto kora
 - [ ] 703 session bachai, on-screen keyboard, guest | 704 lock screen-e notification | 708 "save hoyni" shotorko | 710 light login
 
 ## Shudhu alochona (user bolle banano hobe)
@@ -38,6 +41,7 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 - [ ] Boro tool puro namiye: Flutter, Android Studio, Android SDK, PyTorch, Rust, .NET, Arduino, Blender, Wireshark
 - [ ] Laptop restart: boot screen, login, keyring-e SSH password save
 - [ ] Software "Get" (password lage, user nije)
+- [ ] Notun boot menu, Recovery ar installer VM-e ar laptop-e (engine shudhu nokol command diye dekha)
 - [ ] Installer: Windows-er pashe, partition bachai, purono BIOS, install kora system asole chalu kora
 - [ ] SSH hosts: key diye login, onno computer-er server
 - [ ] Files-e drag and drop, USB; Photos theke wallpaper ar favourite; web kit remove

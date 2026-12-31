@@ -2,10 +2,14 @@
 linux-image-amd64 systemd-sysv systemd-timesyncd dbus dbus-user-session libpam-systemd polkitd sudo locales console-setup keyboard-configuration tzdata kmod udev procps iproute2 iputils-ping less nano wget bash-completion man-db openssh-client unzip xz-utils zstd pciutils usbutils apt-utils
 # start-up, on UEFI (also Secure Boot) and on old computers
 grub-efi-amd64 grub-efi-amd64-signed shim-signed grub-pc-bin efibootmgr os-prober initramfs-tools live-boot live-boot-initramfs-tools
+# screens without a driver of their own (Safe graphics)
+xserver-xorg-video-fbdev xserver-xorg-video-vesa
+# Chinese letters in the installer
+fonts-droid-fallback
 # the installer
 rsync parted dosfstools e2fsprogs cryptsetup cryptsetup-initramfs
 # other disks
-ntfs-3g exfatprogs
+ntfs-3g exfatprogs btrfs-progs xfsprogs
 # processors, Wi-Fi, graphics, sound
 intel-microcode amd64-microcode firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-mediatek firmware-misc-nonfree firmware-amd-graphics firmware-intel-graphics firmware-intel-sound firmware-sof-signed
 # the everyday apps

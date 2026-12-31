@@ -1,0 +1,5 @@
+[Unit]
+Description=devzOS Recovery
+Requires=basic.target devzos-recovery.service
+After=basic.target
+AllowIsolate=yes

@@ -28,9 +28,9 @@ jobs:
         run: apt-get update -qq && apt-get -y -qq --no-install-recommends install $(cat packaging/build-tools) >/dev/null
       - name: Check the scripts
         run: |
-          for f in ui/devz-admin ui/devz-apply packaging/preinst packaging/postinst packaging/prerm packaging/postrm home/startup; do sh -n "$f"; done
-          for f in *.sh packaging/*.sh home/*.sh; do bash -n "$f"; done
-          grep -lE '^#!.*python3' ui/* installer/* terminal/* 2>/dev/null | xargs python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' ui/devzui.py
+          for f in ui/devz-admin ui/devz-apply packaging/preinst packaging/postinst packaging/prerm packaging/postrm home/startup installer/devz-live boot/grub-part; do sh -n "$f"; done
+          for f in *.sh packaging/*.sh home/*.sh iso/*.sh; do bash -n "$f"; done
+          find ui installer terminal boot -type f -exec grep -lE '^#!.*python3' {} + | xargs python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' ui/devzui.py
       - name: Build
         run: packaging/build.sh "$(sed -n '1s/.*(\(.*\)).*/\1/p' packaging/changelog)~git${{ github.run_number }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

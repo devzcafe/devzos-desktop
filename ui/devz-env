@@ -83,13 +83,21 @@ def godot():
     try: open(d + '/icon.svg', 'wb').write(req(f'https://raw.githubusercontent.com/godotengine/godot/{t}/icon.svg').read(200000))
     except OSError: pass
     desktop('devzos-godot', 'Godot', d + '/godot', d + '/icon.svg', 'StartupWMClass=Godot\n')
-OWN = {'nodejs': ['.nvm'], 'pnpm': [], 'uv': [], 'platformio': [], 'jupyter': ['.venvs/ai', '.local/share/applications/devzos-jupyter.desktop'], 'pytorch': [], 'rust': [], 'flutter': ['flutter'], 'androidstudio': ['android-studio', '.local/share/applications/devzos-android-studio.desktop'], 'androidsdk': ['Android/Sdk/cmdline-tools/latest'], 'godot': ['.local/share/devzos/godot', '.local/bin/godot', '.local/share/applications/devzos-godot.desktop']}
+def mailpit():
+    j = json.loads(page('https://api.github.com/repos/axllent/mailpit/releases/latest')); a = next(x for x in j['assets'] if x['name'] == 'mailpit-linux-amd64.tar.gz'); k = re.fullmatch(r'sha256:([0-9a-f]{64})', a.get('digest') or '')
+    if not k: raise Stop('Mailpit has no checksum now. Try again later')
+    f = get(a['browser_download_url'], 'sha256', k[1]); d = CA + '/mailpit'; shutil.rmtree(d, ignore_errors=True); os.makedirs(d); run('tar', '-xf', f, '-C', d, '--no-same-owner', 'mailpit', words='Unpacking', at=.9); os.makedirs(BIN, exist_ok=True); os.replace(d + '/mailpit', BIN + '/mailpit'); os.chmod(BIN + '/mailpit', 0o755); os.remove(f); os.rmdir(d)
+    u = H + '/.config/systemd/user'; os.makedirs(u + '/default.target.wants', exist_ok=True); open(u + '/mailpit.service', 'w').write('[Unit]\nDescription=Mailpit, test inbox\n[Service]\nExecStart=%h/.local/bin/mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025\nRestart=on-failure\n[Install]\nWantedBy=default.target\n')
+    w = u + '/default.target.wants/mailpit.service'; os.path.lexists(w) or os.symlink('../mailpit.service', w); desktop('devzos-mailpit', 'Mailpit', 'xdg-open http://localhost:8025', 'devzos-devcenter')
+    for c in (('daemon-reload',), ('restart', 'mailpit')): subprocess.run(['systemctl', '--user', *c], capture_output=True) # not there while installing; it starts at the first login
+OWN = {'mailpit': ['.local/bin/mailpit', '.config/systemd/user/mailpit.service', '.config/systemd/user/default.target.wants/mailpit.service', '.local/share/applications/devzos-mailpit.desktop'], 'nodejs': ['.nvm'], 'pnpm': [], 'uv': [], 'platformio': [], 'jupyter': ['.venvs/ai', '.local/share/applications/devzos-jupyter.desktop'], 'pytorch': [], 'rust': [], 'flutter': ['flutter'], 'androidstudio': ['android-studio', '.local/share/applications/devzos-android-studio.desktop'], 'androidsdk': ['Android/Sdk/cmdline-tools/latest'], 'godot': ['.local/share/devzos/godot', '.local/bin/godot', '.local/share/applications/devzos-godot.desktop']}
 def remove(n):
     if not os.path.exists(f'{MARK}/{n}'): raise Stop('devzOS did not install this one, so it does not delete it')
     if n in ('uv', 'platformio'): run('pipx', 'uninstall', n)
     if n == 'pnpm': run(*nvm('nvm use default >/dev/null && npm uninstall -g pnpm'))
     if n == 'pytorch': run(BIN + '/uv', 'pip', 'uninstall', '--python', VENV + '/bin/python', 'torch', 'torchvision')
     if n == 'rust': run('rustup', 'toolchain', 'uninstall', 'stable')
+    if n == 'mailpit': subprocess.run(['systemctl', '--user', 'stop', 'mailpit'], capture_output=True)
     for x in OWN[n]:
         x = f'{H}/{x}'
         if os.path.islink(x) or os.path.isfile(x): os.remove(x)
