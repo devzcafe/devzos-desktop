@@ -110,8 +110,8 @@ TitleFontNameXft="Figtree:size=10:weight=180"
 MenuFontNameXft="Figtree:size=10"
 ToolTipFontNameXft="Figtree:size=10"
 QuickSwitchFontNameXft="Figtree:size=11"
-ColorActiveBorder="rgb:2c/34/48"
-ColorNormalBorder="rgb:23/2a/3b"
+ColorActiveBorder="rgb:5a/6c/96"
+ColorNormalBorder="rgb:3a/45/60"
 ColorActiveTitleBar="rgb:16/1b/28"
 ColorNormalTitleBar="rgb:16/1b/28"
 ColorActiveTitleBarText="rgb:DF/E6/F3"
@@ -147,5 +147,5 @@ def icewm(d,m):
         hot='#c0412f' if n=='close' else m('#3d4966'); hf='#ffffff' if n=='close' else m('#ffffff')
         png(tb(g,m('#2f384d'),m('#dfe6f3'),hot,hf),f'{d}/{n}A.png',32,72); png(tb(g,m('#232a3b'),m('#8a94aa'),hot,hf),f'{d}/{n}I.png',32,72); png(tb(g,hot,hf,m('#2a4275'),m('#ffffff')),f'{d}/{n}O.png',32,72)
     put(f'{d}/default.theme',re.sub(r'rgb:(\w\w)/(\w\w)/(\w\w)',lambda x:'rgb:'+'/'.join(re.findall('..',m('#'+''.join(x.groups()).lower())[1:])),THEME))
-LIGHT={'#161b28':'#eef2fa','#3d4966':'#c3cfe3','#ffffff':'#1a2233','#2f384d':'#dde5f2','#dfe6f3':'#1a2233','#232a3b':'#e6ecf6','#8a94aa':'#6b778f','#2a4275':'#cfdefb','#2c3448':'#c6d1e4','#181e2c':'#f7f9fd','#5b6885':'#9aa5bb','#1b2130':'#ffffff','#0e1422':'#dde7f7'}
+LIGHT={'#161b28':'#eef2fa','#3d4966':'#c3cfe3','#ffffff':'#1a2233','#2f384d':'#dde5f2','#dfe6f3':'#1a2233','#232a3b':'#e6ecf6','#8a94aa':'#6b778f','#2a4275':'#cfdefb','#2c3448':'#c6d1e4','#5a6c96':'#8296bb','#3a4560':'#c6d1e4','#181e2c':'#f7f9fd','#5b6885':'#9aa5bb','#1b2130':'#ffffff','#0e1422':'#dde7f7'}
 icewm('icewm',lambda c:c); icewm('icewm-light',lambda c:LIGHT.get(c,c))

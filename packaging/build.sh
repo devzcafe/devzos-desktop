@@ -21,7 +21,7 @@ i 644 usr/share/icewm/themes/devzOS assets/icewm/*; i 644 usr/share/icewm/themes
 for v in dark:devzOS:gtk-contained-dark light:devzOS-light:gtk-contained; do IFS=: read -r c t f <<< "$v"; T=$R/usr/share/themes/$t; mkdir -p $T/gtk-3.0
   { echo "@import url(\"resource:///org/gtk/libgtk/theme/Adwaita/$f.css\");"; cat ui/colors-$c.css gtk/gtk.css; } > $T/gtk-3.0/gtk.css; printf '[Desktop Entry]\nType=X-GNOME-Metatheme\nName=%s\n[X-GNOME-Metatheme]\nGtkTheme=%s\nIconTheme=devzOS\n' $t $t > $T/index.theme; done
 # ---- what every user starts with. A file of the same name in ~/.icewm wins
-i 644 etc/X11/icewm home/preferences home/keys home/winoptions; i 755 etc/X11/icewm home/startup; echo 'Theme="devzOS/default.theme"' > $R/etc/X11/icewm/theme; printf 'GTK_IM_MODULE=ibus\nQT_IM_MODULE=ibus\nXMODIFIERS=@im=ibus\n' > $R/etc/X11/icewm/env
+i 644 etc/X11/icewm home/preferences home/keys home/winoptions; i 755 etc/X11/icewm home/startup; echo 'Theme="devzOS/default.theme"' > $R/etc/X11/icewm/theme; printf 'GTK_IM_MODULE=ibus\nQT_IM_MODULE=ibus\nXMODIFIERS=@im=ibus\n# Chrome, VS Code and Claude keep passwords in GNOME Keyring only when they see a desktop they know\nGNOME_DESKTOP_SESSION_ID=devzos\n' > $R/etc/X11/icewm/env
 i 644 etc/profile.d home/devzos-env.sh; install -m644 home/bash-devzos.sh $R/etc/profile.d/devzos-prompt.sh; i 644 etc/xdg/xfce4/xfconf/xfce-perchannel-xml gtk/xfconf/ristretto.xml; i 644 etc/dconf/db/local.d packaging/files/50-devzos packaging/files/60-devzos-apps
 # ---- system settings, below what the administrator writes in /etc
 s(){ mkdir -p "$R/$(dirname "$1")"; printf "$2" > "$R/$1"; }

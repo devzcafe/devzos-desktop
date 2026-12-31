@@ -2,3 +2,14 @@ atril.icon: /usr/share/icons/devzOS/apps/atril.svg
 Atril.icon: /usr/share/icons/devzOS/apps/atril.svg
 lxpolkit.icon: /usr/share/icons/devzOS/apps/devzos-settings.svg
 Lxpolkit.icon: /usr/share/icons/devzOS/apps/devzos-settings.svg
+# These draw their own title bar and ask for no frame. Without a thin border two dark windows run into each other
+com.anthropic.Claude.dBorder: 1
+Google-chrome.dBorder: 1
+Chromium.dBorder: 1
+Brave-browser.dBorder: 1
+Microsoft-edge.dBorder: 1
+firefox.dBorder: 1
+firefox-esr.dBorder: 1
+com.microsoft.VSCode.dBorder: 1
+Code.dBorder: 1
+Devzos-terminal.dBorder: 1

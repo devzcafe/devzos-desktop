@@ -14,4 +14,6 @@ c=/home/live/.config; install -d -o live -g live $c $c/autostart $c/devzos
 if grep -qw devzos.install /proc/cmdline; then cp /usr/share/devzos/devzos-installer.desktop $c/autostart/
 else printf '[Desktop Entry]\nType=Application\nName=devzOS live\nExec=notify-send -t 15000 -i devzos-installer "You are trying devzOS" "To put it on this computer, open Install devzOS on the desktop or the taskbar."\n' > $c/autostart/devzos-live.desktop; fi
 if grep -qw persistence /proc/cmdline && ! grep -q ' /run/live/persistence' /proc/mounts; then printf '[Desktop Entry]\nType=Application\nName=devzOS saved changes\nExec=notify-send -t 20000 -i devzos-installer "Changes are not saved" "No partition with the name persistence was found on the USB drive."\n' > $c/autostart/devzos-keep.desktop; fi
+# Nobody types a password here, so the keyring has none. Without it Chrome and others ask to make one
+k=/home/live/.local/share/keyrings; [ -e $k/login.keyring ] || { mkdir -p $k; printf '[keyring]\ndisplay-name=Login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' > $k/login.keyring; printf login > $k/default; chmod 700 $k; chmod 600 $k/*; }
 [ -f $c/devzos/settings.ini ] || printf '[devzos]\nwelcomed=1\nlock_min=0\nscreen_min=0\n' > $c/devzos/settings.ini; chown -R live:live /home/live
