@@ -10,7 +10,7 @@ Depends: @LIBS@,
  icewm, lightdm, libgl1-mesa-dri, plymouth, plymouth-label, grub-common, dconf-cli,
  libglib2.0-bin, librsvg2-common,
  python3, python3-gi, python3-gi-cairo, python3-mutagen, gir1.2-gtk-3.0, gir1.2-secret-1,
- network-manager, wpasupplicant, pipewire, pipewire-pulse, pipewire-alsa, wireplumber, libspa-0.2-bluetooth, bluez, pulseaudio-utils, alsa-utils,
+ network-manager, wpasupplicant, pipewire, pipewire-pulse, pipewire-alsa, wireplumber, libspa-0.2-bluetooth, bluez, pulseaudio-utils, alsa-utils, alsa-ucm-conf, alsa-topology-conf,
  dunst, libnotify-bin, lxpolkit, pkexec, gnome-keyring, libpam-gnome-keyring, xdg-utils, xdg-user-dirs, xdg-desktop-portal-gtk, desktop-file-utils,
  gvfs, udisks2, upower, brightnessctl, brightness-udev, rfkill, sshfs, openssh-client, nftables, unattended-upgrades, zram-tools, ca-certificates, curl,
  ibus, ibus-avro, ibus-gtk3, fonts-noto-core, fonts-jetbrains-mono

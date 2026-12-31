@@ -3,6 +3,7 @@ devzos-desktop (1.0.1) trixie; urgency=medium
   * Taskbar: pictures of the open windows when the pointer is on a program.
   * Start menu: groups that open under the pointer, and search over the whole width.
   * A thin border round windows with their own title bar, such as Chrome and Claude.
+  * The built-in microphone of newer Intel laptops works.
   * Chrome, VS Code and Claude keep passwords in the keyring.
   * devzOS gets its own updates, in Settings > Updates.
 
