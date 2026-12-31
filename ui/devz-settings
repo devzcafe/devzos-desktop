@@ -210,7 +210,7 @@ def shsw(k, d): return switch(conf.num(k, d), lambda v: hup(**{k: int(v)}))
 def taskbar(a):
     return [picks([('float', 'Floating', 'Rounded, with a small gap', badge('dock')), ('full', 'Full width', 'Edge to edge, no gap', badge('dock', '#5b6885'))], conf.get('bar_style', 'float'), lambda v: hup(bar_style=v)), H('Layout'),
         card(row('App icons', None, combo([(0, 'Left'), (1, 'Middle')], conf.num('bar_center'), lambda v: hup(bar_center=v))), row('Height', None, slider(conf.num('bar_height', 52), lambda v: hup(bar_height=v), 46, 68))), H('Show'),
-        card(row('Search button', None, shsw('bar_search', 1)), *([row('Local server status', 'Dot with localhost', shsw('bar_server', 1))] if os.path.exists('/etc/devzos/devkit') else []), row('Keyboard layout', 'EN or বাং', shsw('bar_lang', 1)))]
+        card(row('Search button', 'Opens Start, where you can also just type', shsw('bar_search', 0)), *([row('Local server status', 'Dot with localhost', shsw('bar_server', 1))] if os.path.exists('/etc/devzos/devkit') else []), row('Keyboard layout', 'EN or বাং', shsw('bar_lang', 1)))]
 def pins():
     import configparser as c
     k = c.ConfigParser(interpolation=None, strict=False); k.optionxform = str; k.read(DATA + '/apps.conf'); l = conf.d.get('pinned', k.get('menu', 'Pinned', fallback='')).split(';'); have = {x.get_id() for x in Gio.AppInfo.get_all()}; n = sum(x + '.desktop' in have for x in l if x); return f'{n} apps pinned'
