@@ -17,7 +17,7 @@ i 644 usr/lib/python3/dist-packages ui/devzui.py; i 644 usr/share/polkit-1/actio
 i 644 usr/share/applications ui/*.desktop terminal/devzos-terminal.desktop; install -m644 ui/devzos-devcenter.desktop.in $D/devzos-devcenter.desktop; cp $D/devzos-devcenter.desktop $R/usr/share/applications/
 # ---- look
 cp -r assets/glyphs assets/glyphs-light assets/thumbs assets/devzos-*.png ui/colors-*.css ui/ui.css ui/stage.css shell/shell.css shell/apps.conf terminal/terminal.css login/greeter.css login/auth.css ui/software.conf ui/profiles.conf installer/map.png installer/devzos-installer.desktop home/dunstrc $D/
-cp ui/localhost/* $D/localhost/; cp ui/keys/bruno.asc $D/keys/; mkdir -p $R/usr/share/icons; cp -r assets/icons/devzOS $R/usr/share/icons/
+python3 make-sounds.py $D/sounds; cp ui/localhost/* $D/localhost/; cp ui/keys/bruno.asc $D/keys/; mkdir -p $R/usr/share/icons; cp -r assets/icons/devzOS $R/usr/share/icons/
 i 644 usr/share/icewm/themes/devzOS assets/icewm/*; i 644 usr/share/icewm/themes/devzOS-light assets/icewm-light/*; i 644 usr/share/fonts/truetype/devzos fonts/*.ttf; i 644 usr/share/gtksourceview-4/styles gtk/styles/*.xml
 for v in dark:devzOS:gtk-contained-dark light:devzOS-light:gtk-contained; do IFS=: read -r c t f <<< "$v"; T=$R/usr/share/themes/$t; mkdir -p $T/gtk-3.0
   { echo "@import url(\"resource:///org/gtk/libgtk/theme/Adwaita/$f.css\");"; cat ui/colors-$c.css gtk/gtk.css; } > $T/gtk-3.0/gtk.css; printf '[Desktop Entry]\nType=X-GNOME-Metatheme\nName=%s\n[X-GNOME-Metatheme]\nGtkTheme=%s\nIconTheme=devzOS\n' $t $t > $T/index.theme; done

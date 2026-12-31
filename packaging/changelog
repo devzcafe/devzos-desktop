@@ -1,3 +1,11 @@
+devzos-desktop (1.0.2) trixie; urgency=medium
+
+  * Taskbar: icons of programs that keep running in the background.
+  * Taskbar: a clearer battery, with a flash while charging. Its percentage can be shown, in Settings > Taskbar.
+  * devzOS has its own sounds, for the charger, battery, USB, internet and login. They are in Settings > Sound.
+
+ -- DevzCafe <devzcafe@users.noreply.github.com>  Thu, 31 Dec 2026 20:00:00 +0600
+
 devzos-desktop (1.0.1) trixie; urgency=medium
 
   * Taskbar: pictures of the open windows when the pointer is on a program.
