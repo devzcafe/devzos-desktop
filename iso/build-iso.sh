@@ -40,7 +40,9 @@ P 60 "Compressing"; mksquashfs $T $I/live/filesystem.squashfs -comp zstd -Xcompr
 [ -s $I/live/filesystem.squashfs ]; du -sx --block-size=1 $T | cut -f1 > $I/live/filesystem.size
 P 95 "Boot menu"; echo "devzOS $V amd64" > $I/.disk/info; G=$I/boot/grub; cp -r $T/usr/share/devzos/boot/theme $G/theme; cp -r $T/usr/lib/grub/i386-pc $G/; mkdir -p $G/x86_64-efi; cp $T/usr/lib/grub/x86_64-efi/*.{mod,lst} $G/x86_64-efi/; cp $T/usr/share/grub/unicode.pf2 $G/; mv $G/theme/usb.txt $G/theme/theme.txt; mv $W/memtest.{bin,efi} $I/boot/; cp $H/grub.cfg $G/grub.cfg
 printf 'search --no-floppy --set=root --file /live/filesystem.squashfs\nset prefix=($root)/boot/grub\nconfigfile ($root)/boot/grub/grub.cfg\n' > $W/early.cfg
-grub-mkimage -d $T/usr/lib/grub/i386-pc -O i386-pc-eltorito -p /boot/grub -c $W/early.cfg -o $G/bios.img biosdisk iso9660 part_msdos part_gpt search search_fs_file configfile normal
+# old BIOS: "normal", not "configfile", or GRUB never learns which file has the command linux
+sed 's/^configfile/normal/' $W/early.cfg > $W/early-bios.cfg
+grub-mkimage -d $T/usr/lib/grub/i386-pc -O i386-pc-eltorito -p /boot/grub -c $W/early-bios.cfg -o $G/bios.img biosdisk iso9660 part_msdos part_gpt search search_fs_file configfile normal
 E=$W/efi.img; cp $T/usr/lib/shim/shimx64.efi.signed $I/EFI/BOOT/BOOTX64.EFI; cp $T/usr/lib/shim/mmx64.efi.signed $I/EFI/BOOT/mmx64.efi; cp $T/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed $I/EFI/BOOT/grubx64.efi; cp $W/early.cfg $I/EFI/BOOT/grub.cfg
 truncate -s 12M $E; mkfs.vfat -n DEVZOS_EFI $E >/dev/null; mmd -i $E ::/EFI ::/EFI/BOOT ::/EFI/debian; mcopy -i $E $I/EFI/BOOT/* ::/EFI/BOOT/; mcopy -i $E $W/early.cfg ::/EFI/debian/grub.cfg
 F=$O/devzos-$V-amd64.iso; P 97 "Writing the ISO"
