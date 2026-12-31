@@ -1,3 +1,13 @@
+devzos-desktop (1.0.1) trixie; urgency=medium
+
+  * Taskbar: pictures of the open windows when the pointer is on a program.
+  * Start menu: groups that open under the pointer, and search over the whole width.
+  * A thin border round windows with their own title bar, such as Chrome and Claude.
+  * Chrome, VS Code and Claude keep passwords in the keyring.
+  * devzOS gets its own updates, in Settings > Updates.
+
+ -- DevzCafe <devzcafe@users.noreply.github.com>  Thu, 31 Dec 2026 18:00:00 +0600
+
 devzos-desktop (1.0.0) trixie; urgency=medium
 
   * First version as a package.

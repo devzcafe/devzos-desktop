@@ -54,8 +54,8 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 
 ## Update system
 - [x] .deb package (packaging/), laptop-e install, update, uninstall test
-- [ ] Public repo `packages`, nijer signing key (user banabe), GitHub Actions-e build
-- [ ] Repo-r thikana ar public key package-er bhitore; testing ar stable
+- [x] Code: signed repo (packaging/make-repo.sh), Release workflow, package-e thikana ar key, testing ar stable
+- [ ] User: public repo `packages`, key, secret, Pages (packaging/RELEASE.md), tarpor prothom release
 - [ ] Taskbar-e update prompt ar "ki notun"
 - [ ] devzOS-er nijer license thik kora (user bolbe)
 

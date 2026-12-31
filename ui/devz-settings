@@ -362,7 +362,7 @@ def updates(a):
     def check(): ch.set_sensitive(False); hd.set_text('Checking...'); admin('refresh', done=lambda ok, m: (ch.set_sensitive(True), logt(''), ok or a.say(m), show()), line=logt)
     def go(): up.set_sensitive(False); ch.set_sensitive(False); hd.set_text('Updating... keep the computer on'); admin('upgrade', done=lambda ok, m: (ch.set_sensitive(True), logt(''), a.say(('Updated' + ('. Restart the computer to finish.' if os.path.exists('/run/reboot-required') else '')) if ok else m, 10), show()), line=logt)
     show(); auto = 'Unattended-Upgrade "1"' in rd('/etc/apt/apt.conf.d/20auto-upgrades'); s = switch(auto, lambda v: admin('autoupdate', 'on' if v else 'off', done=lambda ok, m: (ok or s.quiet(not v), a.say('Changed' if ok else m))))
-    return [card(h), log, lst, H('Options'), card(row('Install security updates automatically', 'Uses the internet once a day', s), row('Sources', 'Debian 13 stable and its security updates'))]
+    return [card(h), log, lst, H('Options'), card(row('Install security updates automatically', 'Uses the internet once a day', s), row('Sources', 'devzOS, Debian 13 stable and its security updates' if os.path.exists('/etc/apt/sources.list.d/devzos.sources') else 'Debian 13 stable and its security updates'))]
 
 # ---------------------------------------------------------------- Security, about
 def security(a):
