@@ -1,14 +1,14 @@
 # devzOS-er update charar niyom
 
 ## Ekbar korte hobe
-1. GitHub-e **public** repo banan: `devzcafe/packages`, "Add a README file" tik diye.
+1. GitHub-e **public** repo banan: `devzcafe/devzos-desktop-packages`, "Add a README file" tik diye.
 2. Key banan (nijer computer-e, ekbar): `packaging/new-key.sh`. Gopon file jabe `~/devzos-keys`-e.
 3. `~/devzos-keys` folder-er copy duita alada jaygay rakhun (pendrive, password manager). Harale purono computer-e ar update pathano jabe na. Karo hate gele she shob devzOS computer-e program pathate parbe. Kokhono commit, email ba chat-e deben na.
-4. `packages` repo > Settings > Deploy keys > Add: `deploy-key-public.txt`-er lekha, **Allow write access** tik diye.
+4. `devzos-desktop-packages` repo > Settings > Deploy keys > Add: `deploy-key-public.txt`-er lekha, **Allow write access** tik diye.
 5. `devzos-desktop` repo > Settings > Secrets and variables > Actions > New repository secret, duita:
    - `APT_SIGNING_KEY`: `APT_SIGNING_KEY.txt`-er puro lekha
    - `PACKAGES_DEPLOY_KEY`: `PACKAGES_DEPLOY_KEY.txt`-er puro lekha
-6. `packages` repo > Settings > Pages > Deploy from a branch > `main`, `/ (root)`.
+6. `devzos-desktop-packages` repo > Settings > Pages > Deploy from a branch > `main`, `/ (root)`.
 7. `packaging/devzos-archive.asc` (public key) commit ar push korun.
 
 ## Notun version charar niyom

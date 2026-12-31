@@ -1,6 +1,6 @@
 # devzOS itself: the desktop and its programs. Suites: testing gets new versions first
 Types: deb
-URIs: https://devzcafe.github.io/packages
+URIs: https://devzcafe.github.io/devzos-desktop-packages
 Suites: stable
 Components: main
 Architectures: amd64

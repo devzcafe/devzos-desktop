@@ -55,7 +55,7 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 ## Update system
 - [x] .deb package (packaging/), laptop-e install, update, uninstall test
 - [x] Code: signed repo (packaging/make-repo.sh), Release workflow, package-e thikana ar key, testing ar stable
-- [ ] User: public repo `packages`, key, secret, Pages (packaging/RELEASE.md), tarpor prothom release
+- [ ] User: public repo `devzos-desktop-packages`, key, secret, Pages (packaging/RELEASE.md), tarpor prothom release
 - [ ] Taskbar-e update prompt ar "ki notun"
 - [x] License: GPL-3.0-or-later (font Figtree: OFL)
 - [x] installer/map.png notun kore aaka (Natural Earth, public domain)
