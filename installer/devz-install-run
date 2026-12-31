@@ -202,7 +202,11 @@ os.remove(T + '/usr/sbin/policy-rc.d')
 step(5, 90)
 if os.path.exists(T + '/usr/bin/os-prober'): put('/etc/default/grub.d/devzos-others.cfg', 'GRUB_DISABLE_OS_PROBER=false\n')
 if UEFI:
-    a = ['--target=x86_64-efi', '--efi-directory=/boot/efi', '--bootloader-id=devzOS']; ch('grub-install', *a, *(['--no-nvram'] if TEST else []))
+    a = ['--target=x86_64-efi', '--efi-directory=/boot/efi', '--bootloader-id=devzOS']; o = '/boot/efi/EFI/debian/grub.cfg' # Debian's signed GRUB looks for its menu only here, whatever the bootloader-id is
+    other = os.path.exists(T + o) and not open(T + o, errors='replace').read().startswith('# devzOS') # the menu of another Debian on this computer: leave it, and use a GRUB of our own
+    if other: a.append('--no-uefi-secure-boot')
+    ch('grub-install', *a, *(['--no-nvram'] if TEST else []))
+    if not other: put(o, f"# devzOS\nsearch.fs_uuid {uuid(boot or root)} root\nset prefix=($root)'{'/grub' if boot else '/boot/grub'}'\nconfigfile $prefix/grub.cfg\n")
     if mode == 'erase': ch('grub-install', *a, '--no-nvram', '--force-extra-removable', ok=True)
 elif run('chroot', T, 'grub-install', '--target=i386-pc', disk, ok=True) is None: ch('grub-install', '--target=i386-pc', '--force', disk) # no room of its own for GRUB on this disk
 say('PCT', 93); ch('update-initramfs', '-u', '-k', 'all'); say('PCT', 98); ch('update-grub')
