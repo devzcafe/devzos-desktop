@@ -1,7 +1,5 @@
 atril.icon: /usr/share/icons/devzOS/apps/atril.svg
 Atril.icon: /usr/share/icons/devzOS/apps/atril.svg
-lxpolkit.icon: /usr/share/icons/devzOS/apps/devzos-settings.svg
-Lxpolkit.icon: /usr/share/icons/devzOS/apps/devzos-settings.svg
 # These draw their own title bar and ask for no frame. Without a thin border two dark windows run into each other
 com.anthropic.Claude.dBorder: 1
 Google-chrome.dBorder: 1

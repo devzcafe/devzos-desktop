@@ -6,7 +6,7 @@
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive PATH=/usr/sbin:/usr/bin:/sbin:/bin; bad=0; no() { echo "FAILED: $*"; bad=$((bad+1)); }
 B=/var/backups/devzos; I=/etc/network/interfaces; NMC=/etc/NetworkManager/system-connections/devzos-wifi.nmconnection
 DESK="xserver-xorg-core xserver-xorg-input-libinput x11-xserver-utils x11-utils xinit xauth xdotool wmctrl scrot xclip icewm lightdm lightdm-gtk-greeter libgl1-mesa-dri"
-SYS="network-manager wpasupplicant pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth bluez pulseaudio-utils alsa-utils alsa-ucm-conf alsa-topology-conf dunst lxpolkit gnome-keyring libpam-gnome-keyring xdg-utils xdg-user-dirs xdg-desktop-portal-gtk gvfs udisks2 upower brightnessctl zram-tools intel-microcode ca-certificates curl"
+SYS="network-manager wpasupplicant pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth bluez pulseaudio-utils alsa-utils alsa-ucm-conf alsa-topology-conf dunst gnome-keyring libpam-gnome-keyring xdg-utils xdg-user-dirs xdg-desktop-portal-gtk gvfs udisks2 upower brightnessctl zram-tools intel-microcode ca-certificates curl"
 LANGS="ibus ibus-avro ibus-gtk3 fonts-noto-core fonts-jetbrains-mono dconf-cli"
 APPS="libvte-2.91-0 mousepad ristretto atril mpv file-roller"
 INST="parted dosfstools cryptsetup cryptsetup-initramfs grub-pc-bin rsync plymouth-label" # for the installer: encrypted disks and old PCs without UEFI

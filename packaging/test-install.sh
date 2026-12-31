@@ -5,7 +5,7 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8; bad=0; ok(){ if "${@:2}"; 
 apt-get update -qq; apt-get -y -qq -o Dpkg::Use-Pty=0 --no-install-recommends install "$(readlink -f "$1")" >/tmp/log 2>&1; ok "install" [ $? = 0 ] || { tail -40 /tmp/log; exit 1; }
 grep -iE "devzos-desktop: |warning: |error" /tmp/log | head
 ok "package database" none "$(dpkg --audit)"; ok "files as shipped" none "$(dpkg -V devzos-desktop)"
-ok "programs find their libraries" none "$(ldd /usr/libexec/devz-shell /usr/libexec/devz-greeter /usr/bin/devz-terminal | grep 'not found')"
+ok "programs find their libraries" none "$(ldd /usr/libexec/devz-shell /usr/libexec/devz-greeter /usr/libexec/devz-auth /usr/bin/devz-terminal | grep 'not found')"
 for m in gi cairo mutagen; do ok "python $m" python3 -I -c "import $m"; done
 ok "python GTK" python3 -I -c 'import gi; gi.require_version("Gtk","3.0"); gi.require_version("Secret","1"); from gi.repository import Gtk, Secret, Gio, GdkPixbuf'
 for c in icewm-session lightdm dunst xss-lock xsettingsd nft sshfs brightnessctl wpctl nmcli ibus-daemon; do ok "has $c" test -n "$(PATH=$PATH:/usr/sbin:/sbin type -P $c)"; done

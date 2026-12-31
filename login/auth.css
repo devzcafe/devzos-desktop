@@ -1,0 +1,14 @@
+/* The password window. Colours come from colors-*.css */
+* { font-family: Figtree; font-size: 14px; outline: none; text-shadow: none; -gtk-icon-shadow: none; }
+window { background: @desk; color: @fg; }
+.card { background: @panel; border: 1px solid @border; border-radius: 22px; }
+.badge { background: @accent; border-radius: 15px; min-width: 50px; min-height: 50px; }
+.title { font-size: 20px; font-weight: 600; } .dim { color: @dim; } .name { font-size: 15px; font-weight: 600; }
+.avatar { background: @avatar; color: #ffffff; border-radius: 18px; min-width: 36px; min-height: 36px; font-size: 15px; font-weight: 700; }
+.msg { color: @warn; font-size: 13px; } .msg.bad { color: @bad; }
+entry { background: @field; color: @fg; caret-color: @fg; border: 1px solid @line; border-radius: 12px; min-height: 44px; padding: 0 48px 0 16px; box-shadow: none; } entry:focus { border-color: @focus; } entry.wrong { border-color: @bad; } entry:disabled { color: @dim; }
+button { background: @btn; color: @fg; border: none; box-shadow: none; border-radius: 21px; min-height: 42px; padding: 0 16px; font-weight: 600; transition: none; } button:hover, button:focus { background: @hover; }
+button.go { background: @accent; } button.go label { color: #ffffff; } button.go:hover, button.go:focus { background: @accenthi; } button.go:disabled { background: @btn; } button.go:disabled label { color: @dim; }
+button.eye { background: none; min-height: 32px; min-width: 32px; padding: 0; border-radius: 16px; } button.eye:hover, button.eye.on { background: @btn; }
+combobox button { min-height: 34px; border-radius: 10px; padding: 0 12px; font-weight: 400; }
+tooltip { background: @btn; color: @fg; border: 1px solid @line; } tooltip label { color: @fg; }

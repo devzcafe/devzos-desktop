@@ -9,13 +9,14 @@ cc_(){ gcc -O2 -Wall -Wextra -Wno-deprecated-declarations -Wno-cast-function-typ
 cc_ $R/usr/libexec/devz-shell shell/devz-shell.c gtk+-3.0 gio-unix-2.0 libwnck-3.0 libpulse libpulse-mainloop-glib xi xscrnsaver x11 & a=$!
 cc_ $R/usr/bin/devz-terminal terminal/devz-terminal.c vte-2.91 gtk+-3.0 & b=$!
 cc_ $R/usr/libexec/devz-greeter login/devz-greeter.c gtk+-3.0 liblightdm-gobject-1 x11 & c=$!
-wait $a; wait $b; wait $c
+cc_ $R/usr/libexec/devz-auth login/devz-auth.c gtk+-3.0 gio-unix-2.0 & d=$!
+wait $a; wait $b; wait $c; wait $d
 for f in ui/devz ui/devz-*; do case $f in *-admin|*-apply|*-mkkeyring|*-env) i 755 usr/libexec $f;; *) i 755 usr/bin $f;; esac; done
 i 755 usr/libexec terminal/devz-hosts terminal/devz-askpass login/devz-greeter-run installer/devz-install-run installer/devz-live installer/devz-recovery; i 755 usr/bin installer/devz-installer
 i 644 usr/lib/python3/dist-packages ui/devzui.py; i 644 usr/share/polkit-1/actions ui/org.devzos.admin.policy; i 644 usr/lib/systemd/system installer/devzos-firstboot.service installer/devzos-live.service installer/devzos-recovery.service installer/devzos-recovery.target
 i 644 usr/share/applications ui/*.desktop terminal/devzos-terminal.desktop; install -m644 ui/devzos-devcenter.desktop.in $D/devzos-devcenter.desktop; cp $D/devzos-devcenter.desktop $R/usr/share/applications/
 # ---- look
-cp -r assets/glyphs assets/glyphs-light assets/thumbs assets/devzos-*.png ui/colors-*.css ui/ui.css ui/stage.css shell/shell.css shell/apps.conf terminal/terminal.css login/greeter.css ui/software.conf ui/profiles.conf installer/map.png installer/devzos-installer.desktop home/dunstrc $D/
+cp -r assets/glyphs assets/glyphs-light assets/thumbs assets/devzos-*.png ui/colors-*.css ui/ui.css ui/stage.css shell/shell.css shell/apps.conf terminal/terminal.css login/greeter.css login/auth.css ui/software.conf ui/profiles.conf installer/map.png installer/devzos-installer.desktop home/dunstrc $D/
 cp ui/localhost/* $D/localhost/; cp ui/keys/bruno.asc $D/keys/; mkdir -p $R/usr/share/icons; cp -r assets/icons/devzOS $R/usr/share/icons/
 i 644 usr/share/icewm/themes/devzOS assets/icewm/*; i 644 usr/share/icewm/themes/devzOS-light assets/icewm-light/*; i 644 usr/share/fonts/truetype/devzos fonts/*.ttf; i 644 usr/share/gtksourceview-4/styles gtk/styles/*.xml
 for v in dark:devzOS:gtk-contained-dark light:devzOS-light:gtk-contained; do IFS=: read -r c t f <<< "$v"; T=$R/usr/share/themes/$t; mkdir -p $T/gtk-3.0
@@ -37,6 +38,6 @@ mkdir -p $R/usr/share/doc/devzos-desktop; gzip -9n < packaging/changelog > $R/us
 { printf 'devzOS Desktop, Copyright 2026 DevzCafe\n\nThis is free software: you can redistribute it and/or modify it under the terms of the\nGNU General Public License as published by the Free Software Foundation, either version 3\nof the License, or (at your option) any later version. It comes without any warranty.\nThe full text is in /usr/share/common-licenses/GPL-3. The name devzOS and its logo are not\npart of this license.\n\nSource: https://github.com/devzcafe/devzos-desktop\n\nThe font Figtree (/usr/share/fonts/truetype/devzos and the GRUB fonts):\n\n'; cat fonts/OFL.txt; } > $R/usr/share/doc/devzos-desktop/copyright
 install -m755 packaging/{preinst,postinst,prerm,postrm} $R/DEBIAN/; (cd $R; find etc -type f | sort | sed 's,^,/,' > DEBIAN/conffiles; find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 mkdir -p $O/s/debian; printf 'Source: devzos-desktop\n\nPackage: devzos-desktop\nArchitecture: any\n' > $O/s/debian/control
-L=$(cd $O/s; dpkg-shlibdeps -O $R/usr/libexec/devz-shell $R/usr/libexec/devz-greeter $R/usr/bin/devz-terminal | sed -n 's/^shlibs:Depends=//p')
+L=$(cd $O/s; dpkg-shlibdeps -O $R/usr/libexec/devz-shell $R/usr/libexec/devz-greeter $R/usr/libexec/devz-auth $R/usr/bin/devz-terminal | sed -n 's/^shlibs:Depends=//p')
 sed "s/@VERSION@/$V/; s/@SIZE@/$(du -sk --exclude=DEBIAN $R | cut -f1)/; s/@LIBS@/$L/" packaging/control.in > $R/DEBIAN/control
 find $R -exec touch -hd @$SOURCE_DATE_EPOCH {} +; dpkg-deb --root-owner-group -Zxz -b $R $O/devzos-desktop_${V}_amd64.deb
