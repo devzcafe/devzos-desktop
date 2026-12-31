@@ -18,5 +18,6 @@ devzOS Desktop is free software: you can redistribute it and/or modify it under 
 Not covered by it:
 
 - The font Figtree in `fonts/`: SIL Open Font License 1.1, see `fonts/OFL.txt`
+- The world map in the installer: made with [Natural Earth](https://www.naturalearthdata.com), public domain. `installer/make-map.py` draws it
 - The name devzOS and the devzOS logo. You may use and change the code, but give a changed system its own name and logo
 - Names and marks of other programs, such as Chrome, Firefox and VS Code. They belong to their owners and are only used to show which program is meant

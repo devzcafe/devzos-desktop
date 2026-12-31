@@ -58,7 +58,7 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 - [ ] User: public repo `packages`, key, secret, Pages (packaging/RELEASE.md), tarpor prothom release
 - [ ] Taskbar-e update prompt ar "ki notun"
 - [x] License: GPL-3.0-or-later (font Figtree: OFL)
-- [ ] installer/map.png kotha theke esheche ta nishchit kora
+- [x] installer/map.png notun kore aaka (Natural Earth, public domain)
 
 ## ISO
 - [x] iso/build-iso.sh: khali Debian 13 + devzos-desktop package, laptop-er kichu dhoke na. 1.0.0 = 1.1 GB (2026-12-31), Ventoy pendrive-e
