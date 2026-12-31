@@ -6,7 +6,8 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 - [ ] 103-106: Start search-e file, setting ar local site khoja
 - [ ] 107: shob window-er chhobi, desktop-er naam deya ar notun desktop jog
 - [ ] 108: desktop right click-e New submenu ar Paste
-- [ ] 109: taskbar-e window preview, "needs you" chinho, recent folder
+- [x] 109: taskbar-e window preview
+- [ ] 109: "needs you" chinho, recent folder
 - [ ] 110: alada chhoto popup: Wi-Fi list, Bluetooth, volume (output ar app dhore), battery, keyboard, server, USB
 ## B. Developer
 - [x] Developer profile 15 ta (Devz Corner > Environments, ar Installer-e internet thakle)
