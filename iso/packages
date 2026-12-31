@@ -7,7 +7,7 @@ xserver-xorg-video-fbdev xserver-xorg-video-vesa
 # Chinese letters in the installer
 fonts-droid-fallback
 # the installer
-rsync parted dosfstools e2fsprogs cryptsetup cryptsetup-initramfs
+rsync fdisk parted dosfstools e2fsprogs cryptsetup cryptsetup-initramfs
 # other disks
 ntfs-3g exfatprogs btrfs-progs xfsprogs
 # processors, Wi-Fi, graphics, sound

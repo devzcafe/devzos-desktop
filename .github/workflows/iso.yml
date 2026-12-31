@@ -1,0 +1,38 @@
+name: ISO
+# Only by hand: Actions > ISO > Run workflow. The ISO is then a draft under Releases, seen only by those who can write here
+on:
+  workflow_dispatch:
+permissions:
+  contents: write # for the draft release
+concurrency:
+  group: iso-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  DEBIAN_FRONTEND: noninteractive
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: debian:13
+      options: --privileged # the script mounts /dev, /proc and /sys in the new system
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build tools
+        run: apt-get update -qq && apt-get -y -qq --no-install-recommends install $(cat packaging/build-tools) mmdebstrap squashfs-tools xorriso mtools dosfstools grub-pc-bin ca-certificates gh >/dev/null
+      - name: Build the package
+        run: packaging/build.sh
+      - name: Build the ISO
+        run: mkdir out && iso/build-iso.sh build/*.deb out
+      - name: What went wrong
+        if: failure()
+        run: tail -n 60 out/*.log || true
+      - name: Keep it as a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "iso-${{ github.run_number }}" out/*.iso out/*.sha256 -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "ISO ${{ github.run_number }}" --notes "Built from $GITHUB_SHA"

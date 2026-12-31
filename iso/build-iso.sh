@@ -30,6 +30,7 @@ P 58 "Start-up files"; in_ update-initramfs -u 2>&1 | grep -iE "error|fail" || t
 in_ sh -c 'cd /tmp && apt-get -q download memtest86+ && dpkg-deb -x memtest86+_*.deb mt' >/dev/null; for x in bin efi; do cp $T/tmp/mt/boot/memtest86+x64.$x $W/memtest.$x; done
 # ---- the installer must be there and able to open
 for f in usr/bin/devz-installer usr/libexec/devz-install-run usr/libexec/devz-live usr/share/devzos/devzos-installer.desktop usr/share/devzos/stage.css usr/bin/gio; do [ -s $T/$f ] || { echo "Missing in the image: $f"; exit 1; }; done
+for c in $(sed -n "s/^lack = .* in '\([^']*\)'.*/\1/p" $H/../installer/devz-install-run) grub-install update-grub update-initramfs locale-gen useradd chpasswd os-prober efibootmgr nmcli setxkbmap pkexec; do in_ sh -c "command -v $c" >/dev/null || { echo "Missing program in the image: $c"; exit 1; }; done
 in_ python3 -I -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import GdkPixbuf; GdkPixbuf.Pixbuf.new_from_file("/usr/share/devzos/glyphs/logo.svg")'
 # ---- nothing of this work stays inside
 in_ apt-get clean 2>/dev/null & umount $T/var/cache/apt/archives; wait || true; off

@@ -35,6 +35,8 @@ if not os.path.isfile('/usr/share/zoneinfo/' + P['tz']) or '..' in P['tz']: fail
 if not P.get('password') or '\n' in P['password']: fail('The password is empty')
 if P['user'] in {l.split(':')[0] for l in open(SRC + '/etc/passwd')} and not TEST: fail('This user name is used by the system')
 if not os.path.isdir(SRC + '/usr/bin'): fail('The devzOS files were not found. Start from the devzOS USB drive')
+lack = [x for x in 'sfdisk partx parted wipefs blkid lsblk blockdev udevadm mkfs.ext4 mkfs.vfat mkswap fallocate cryptsetup rsync chroot'.split() if not shutil.which(x)] # iso/build-iso.sh reads this line too
+if lack: fail('Nothing was changed on the disk. These programs are missing: ' + ', '.join(lack))
 busy = set()
 for l in open('/proc/mounts'):
     d = l.split()[0]
