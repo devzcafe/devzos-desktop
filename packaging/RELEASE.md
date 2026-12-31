@@ -11,13 +11,17 @@
 6. `packages` repo > Settings > Pages > Deploy from a branch > `main`, `/ (root)`.
 7. `packaging/devzos-archive.asc` (public key) commit ar push korun.
 
-## Protibar notun version
-1. `packaging/changelog`-er upore notun version ar ki bodleche likhun. Number barate hobe.
-2. Push korun, Build shobuj howa porjonto dekhun.
-3. Actions > Release > Run workflow > `testing`. Nijer computer-e dekhun.
-4. Thik thakle abar, `stable`. Tokhon shobai pabe: Settings > Updates.
+## Notun version charar niyom
+`main`-e push korlei hoy. GitHub build kore, khali Debian-e install kore dekhe, thik thakle shob devzOS computer-er jonno chhare. Kono test fail korle kichu jay na.
 
-Prothom `stable` charar **por** ISO banaben. Tar age source-er thikana khali, tai apt error dekhabe.
+- Version nijei bare: `1.0.2+41`, `1.0.2+42`. Boro bodoler shomoy `packaging/changelog`-er upore notun number likhun.
+- Computer gulo dine ekbar nijei install kore. Ekhoni chaile: Settings > Updates > Check again.
+- Push korle shobai pay. Age nijer computer-e dekhte chaile onno branch-e kaj korun, `main`-e pore anun.
+- Shudhu `.md` ba `iso/` bodlale notun version jay na.
+
+## ISO
+Actions > ISO > Run workflow. Shesh hole Releases-e draft hishebe thake. Prothom release-er **por** banaben, tar age update-er thikana khali.
+Protibar notun ISO lagbe na: purono ISO diye setup dileo computer notun version niye ney.
 
 ## Nijer computer-e testing
 `/etc/apt/sources.list.d/devzos.sources`-e `Suites: testing`.

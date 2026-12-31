@@ -1,14 +1,16 @@
 name: Build
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md']
   pull_request:
   workflow_dispatch:
+  workflow_call: # from release.yml, on every push to main
+    inputs:
+      suffix: # comes after the version in packaging/changelog
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 defaults:
   run:
@@ -32,7 +34,9 @@ jobs:
           for f in *.sh packaging/*.sh home/*.sh iso/*.sh; do bash -n "$f"; done
           find ui installer terminal boot -type f -exec grep -lE '^#!.*python3' {} + | xargs python3 -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' ui/devzui.py
       - name: Build
-        run: packaging/build.sh "$(sed -n '1s/.*(\(.*\)).*/\1/p' packaging/changelog)~git${{ github.run_number }}"
+        env:
+          SUFFIX: ${{ inputs.suffix || format('~git{0}', github.run_number) }}
+        run: packaging/build.sh "$(sed -n '1s/.*(\(.*\)).*/\1/p' packaging/changelog)$SUFFIX"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: devzos-desktop

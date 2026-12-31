@@ -1,0 +1,2 @@
+// devzOS itself is updated once a day too, together with Debian's security updates. Settings > Updates turns both off
+Unattended-Upgrade::Origins-Pattern:: "origin=devzOS,label=devzOS";

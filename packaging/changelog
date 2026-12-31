@@ -6,6 +6,7 @@ devzos-desktop (1.0.2) trixie; urgency=medium
   * Screenshot: draw squares, circles, arrows, lines, freehand and text on the picture. Ctrl+C copies it, Save saves it.
   * Files: a new look, with folders in colour, details and a preview of the chosen file, recent and starred files, sorting, and what fills the disk.
   * Start menu, calendar and the battery and Wi-Fi panels close with a click anywhere outside them, also on the desktop and the taskbar.
+  * New versions of devzOS install by themselves, once a day. Settings > Updates turns this off.
 
  -- DevzCafe <devzcafe@users.noreply.github.com>  Thu, 31 Dec 2026 20:00:00 +0600
 
