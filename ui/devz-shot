@@ -1,50 +1,153 @@
 #!/usr/bin/python3 -I
-# devzOS Screenshot: choose an area, a window or the whole screen. devz-shot screen = the whole screen at once
-import sys, time
+# devzOS Screenshot: choose an area, a window or the whole screen, draw on it, then copy (Ctrl+C) or save (Ctrl+S, Enter).   devz-shot screen = the whole screen at once, copied and saved
+import sys, time, math
 from devzui import *
 import cairo
+gi.require_version('PangoCairo', '1.0'); from gi.repository import PangoCairo
+TOOLS = (('square', 'Square'), ('circle', 'Circle'), ('arrow', 'Arrow'), ('line', 'Straight line'), ('edit', 'Pen'), ('text', 'Text'))
+COLOURS = ('#f0443a', '#ffc53d', '#35c27a', '#3d86ff', '#ffffff', '#12161f'); SIZES = {'S': 2.5, 'M': 4.5, 'L': 8}; LETTERS = {'S': 18, 'M': 28, 'L': 44}
 def save(px):
-    d = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser('~'); d += '/Screenshots'; os.makedirs(d, exist_ok=True); f = f'{d}/Screenshot {time.strftime("%Y-%m-%d %H-%M-%S")}.png'; px.savev(f, 'png', [], [])
-    Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_image(px); spawn('notify-send', '-i', f, 'Screenshot saved', os.path.basename(f) + '\nAlso copied, ready to paste'); [w.hide() for w in Gtk.Window.list_toplevels()]
-    cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD); cb.connect('owner-change', lambda *_: Gtk.main_quit()); GLib.timeout_add_seconds(180, Gtk.main_quit) # the copy lives as long as this program
+    d = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser('~'); d += '/Screenshots'; os.makedirs(d, exist_ok=True); f = f'{d}/Screenshot {time.strftime("%Y-%m-%d %H-%M-%S")}.png'; px.savev(f, 'png', [], []); return f
+def copy(px):
+    "xclip stays behind and keeps the picture until something else is copied"
+    try: return subprocess.run(['xclip', '-selection', 'clipboard', '-t', 'image/png'], input=px.save_to_bufferv('png', [], [])[1], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired): return False
+def tell(t, sub, pic='devzos-screenshot'): spawn('notify-send', '-i', pic, t, sub)
 def grab(): r = Gdk.get_default_root_window(); return Gdk.pixbuf_get_from_window(r, 0, 0, r.get_width(), r.get_height())
+def rgb(h): return [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+def words(c, size, pts, t):
+    "the text, from the first point; it goes on below when it reaches the second"
+    l = PangoCairo.create_layout(c); f = Pango.FontDescription('Figtree Semi-Bold'); f.set_absolute_size(size * Pango.SCALE); l.set_font_description(f); l.set_width(int(max(pts[1][0] - pts[0][0], size * 2) * Pango.SCALE)); l.set_wrap(Pango.WrapMode.WORD_CHAR); l.set_text(t, -1); return l
+def paint(c, tool, colour, size, pts, t=''):
+    "one drawing; pts: where the pointer went"
+    (a, b), (x, y) = pts[0], pts[-1]; c.save(); c.new_path(); c.set_source_rgb(*rgb(colour)); c.set_line_width(size); c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_join(cairo.LINE_JOIN_ROUND)
+    if tool == 'square': c.rectangle(min(a, x), min(b, y), abs(x - a), abs(y - b)); c.stroke()
+    elif tool == 'circle':
+        if abs(x - a) > 1 and abs(y - b) > 1: c.save(); c.translate((a + x) / 2, (b + y) / 2); c.scale(abs(x - a) / 2, abs(y - b) / 2); c.arc(0, 0, 1, 0, 2 * math.pi); c.restore(); c.stroke()
+    elif tool == 'text': c.move_to(a, b); PangoCairo.show_layout(c, words(c, size, pts, t))
+    elif tool == 'line': c.move_to(a, b); c.line_to(x, y); c.stroke()
+    elif tool == 'arrow':
+        n = math.hypot(x - a, y - b); t = math.atan2(y - b, x - a); h = min(8 + size * 3.2, n) # the head
+        if n > 1: c.move_to(a, b); c.line_to(x - h * .8 * math.cos(t), y - h * .8 * math.sin(t)); c.stroke(); c.set_line_width(size * .5); c.move_to(x, y); [c.line_to(x - h * math.cos(t + k), y - h * math.sin(t + k)) for k in (.46, -.46)]; c.close_path(); c.fill_preserve(); c.stroke()
+    else:
+        c.move_to(a, b); p = (a, b)
+        for q in pts[1:]: m = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2); k = c.get_current_point(); c.curve_to((k[0] + 2 * p[0]) / 3, (k[1] + 2 * p[1]) / 3, (m[0] + 2 * p[0]) / 3, (m[1] + 2 * p[1]) / 3, *m); p = q
+        c.line_to(x, y); c.stroke()
+    c.restore()
 class Shot:
-    def __init__(s): s.mode, s.wait, s.sel, s.down, s.hov = 'area', 0, None, None, None; s.open()
+    def __init__(s): s.mode, s.wait, s.sel, s.down, s.hov, s.tool, s.colour, s.size, s.done, s.undone, s.now, s.typing = 'area', 0, None, None, None, None, COLOURS[0], 'M', [], [], None, None; s.open()
     def open(s):
-        s.px = grab(); s.w = cls(Gtk.Window(type=Gtk.WindowType.POPUP), 'devz'); s.w.move(0, 0); s.w.set_default_size(s.px.get_width(), s.px.get_height()); s.wins = [(f.x, f.y, f.width, f.height) for x in reversed(Gdk.Screen.get_default().get_window_stack() or []) if x.is_viewable() and x.get_type_hint() not in (Gdk.WindowTypeHint.DOCK, Gdk.WindowTypeHint.DESKTOP) for f in [x.get_frame_extents()]]
-        o = Gtk.Overlay(); s.da = Gtk.DrawingArea(); o.add(s.da); s.da.connect('draw', s.draw); s.bar = cls(box(False, 8, halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=120), 'shotbar'); o.add_overlay(s.bar); s.w.add(o); s.w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
-        for n, f in (('button-press-event', s.press), ('button-release-event', s.rel), ('motion-notify-event', s.move), ('key-press-event', s.key)): s.w.connect(n, f)
-        s.fill(); s.w.show_all(); s.grabkeys()
+        s.px = grab(); s.W, s.H = s.px.get_width(), s.px.get_height(); s.w = cls(Gtk.Window(type=Gtk.WindowType.POPUP), 'devz'); s.w.move(0, 0); s.w.set_default_size(s.W, s.H); s.wins = [(f.x, f.y, f.width, f.height) for x in reversed(Gdk.Screen.get_default().get_window_stack() or []) if x.is_viewable() and x.get_type_hint() not in (Gdk.WindowTypeHint.DOCK, Gdk.WindowTypeHint.DESKTOP) for f in [x.get_frame_extents()]]
+        s.pic = Gdk.cairo_surface_create_from_pixbuf(s.px, 1, None); o = Gtk.Overlay(); s.da = Gtk.DrawingArea(); o.add(s.da); s.da.connect('draw', s.draw); s.marks, s.bar = (cls(box(False, 8, halign=Gtk.Align.CENTER), 'shotbar') for _ in range(2)); s.marks.set_no_show_all(True)
+        s.above = False; s.bars = Gtk.EventBox(halign=Gtk.Align.START, valign=Gtk.Align.START, visible_window=False); s.bars.add(box(True, 10, s.marks, s.bar)); [s.bars.connect(n, lambda *_: not (s.now or s.down)) for n in ('button-press-event', 'button-release-event')]; o.add_overlay(s.bars)
+        s.w.add(o); s.w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
+        for n, f in (('button-press-event', s.press), ('button-release-event', s.rel), ('motion-notify-event', s.move), ('key-press-event', s.key), ('key-release-event', lambda w, e: bool(s.typing) and s.im.filter_keypress(e))): s.w.connect(n, f)
+        s.fill(); s.w.show_all(); s.im = Gtk.IMMulticontext(); s.im.set_client_window(s.w.get_window()); s.im.connect('commit', lambda _, t: s.write(t)); s.im.connect('preedit-changed', lambda *_: s.write('')); s.grabkeys()
     def grabkeys(s, n=0):
-        r = Gdk.Display.get_default().get_default_seat().grab(s.w.get_window(), Gdk.SeatCapabilities.ALL, True, Gdk.Cursor.new_from_name(Gdk.Display.get_default(), 'crosshair'), None, None)
+        r = Gdk.Display.get_default().get_default_seat().grab(s.w.get_window(), Gdk.SeatCapabilities.ALL, True, None, None, None); s.cursor() # no cursor here: it would be the same everywhere
         if r != Gdk.GrabStatus.SUCCESS and n < 15: GLib.timeout_add(100, lambda: (s.grabkeys(n + 1), False)[1])
-    def fill(s): m = lambda k, t, g: button(t, lambda: s.set(k), *(['go'] if s.mode == k else []), g=g); refill(s.bar, [m('area', 'Area', 'grid'), m('window', 'Window', 'app'), m('screen', 'Screen', 'display'), button(f'{s.wait} s' if s.wait else '', s.delay, *(['go'] if s.wait else []), g='clock'), button('', Gtk.main_quit, g='close'), button('', s.take, 'go', g='camera')])
-    def set(s, m): s.mode = m; s.sel = (0, 0, s.px.get_width(), s.px.get_height()) if m == 'screen' else None; s.fill(); s.da.queue_draw()
+    def cursor(s):
+        "an arrow over the buttons, a cross on the picture, a text cursor where a click starts a text. While drawing the buttons are away"
+        n = 'text' if s.sel and s.tool == 'text' else 'crosshair'; d = Gdk.Display.get_default(); w = s.w.get_window(); b = s.bars.get_window()
+        if w: w.set_cursor(Gdk.Cursor.new_from_name(d, n))
+        if b and b != w: b.set_cursor(Gdk.Cursor.new_from_name(d, n if s.now or s.down else 'default'))
+    def fill(s):
+        def b(t, fn, g=None, tip=None, on=False): w = button(t, fn, *(['go'] if on else []), g=g); w.set_tooltip_text(tip); return w
+        def dot(h): w = cls(Gtk.Button(valign=Gtk.Align.CENTER), 'dotc'); p = Gtk.CssProvider(); p.load_from_data((f'* {{ background: {h}; }}' + ('* { border-color: #5b6885; }' if h == COLOURS[-1] and s.colour != h else '')).encode()); w.get_style_context().add_provider(p, 950); on(w, 'on', s.colour == h); w.connect('clicked', lambda *_: s.pick(colour=h)); return w
+        refill(s.bar, [b(t, lambda k=k: s.set(k), g, None, s.mode == k) for k, t, g in (('area', 'Area', 'grid'), ('window', 'Window', 'app'), ('screen', 'Screen', 'display'))] + [b(f'{s.wait} s' if s.wait else '', s.delay, 'clock', 'Wait before the picture is taken', s.wait), b('', Gtk.main_quit, 'close', 'Close (Esc)'), b('Copy', lambda: s.take(copy), 'copy', 'Ctrl+C'), b('Save', lambda: s.take(save), 'download', 'Ctrl+S or Enter', True)])
+        refill(s.marks, [b('', lambda k=k: s.pick(tool=None if s.tool == k else k), k, t, s.tool == k) for k, t in TOOLS] + [dot(h) for h in COLOURS] + [b(s.size, lambda: s.pick(size={'S': 'M', 'M': 'L', 'L': 'S'}[s.size]), None, 'How thick'), b('', s.undo, 'undo', 'Undo (Ctrl+Z)')])
+        [w.show_all() for w in s.marks.get_children()]; s.marks.set_visible(bool(s.sel)); s.place(); s.cursor()
+    def place(s):
+        "the buttons stay at the border of the chosen part: below it, else above it, else inside at the bottom"
+        b = s.bars; b.set_margin_start(0); b.set_margin_top(0); z = b.get_preferred_size()[1]; w, h, r, g = z.width, z.height, s.sel, 6
+        if not r: x, y = (s.W - w) / 2, s.H - 100 - h
+        else: x = r[0] + (r[2] - w) / 2; e = r[1] + r[3]; y = e + g if e + g + h <= s.H else r[1] - g - h if r[1] - g - h >= 0 else e - h - 12
+        s.above = bool(r) and y < r[1]; b.set_margin_start(int(max(4, min(x, s.W - w - 4)))); b.set_margin_top(int(max(0, y)))
+    def pick(s, **k):
+        if 'tool' in k: s.typed()
+        s.__dict__.update(k); s.fill(); s.da.queue_draw()
+    # ---- text: s.typing is [where, what]; the keyboard's own language works, Bangla too
+    def text(s, more=''): return ('text', s.colour, LETTERS[s.size], s.typing[0], s.typing[1] + more)
+    def write(s, t):
+        if s.typing: s.typing[1] += t; s.da.queue_draw()
+    def start(s, x, y): s.typed(); r = s.sel; s.typing = [[(x, y - LETTERS[s.size] * .6), (r[0] + r[2] - 6, y)], '']; s.im.reset(); s.im.focus_in(); s.da.queue_draw()
+    def typed(s, keep=True):
+        "the text is ready: from now on it is a drawing like the others"
+        if not s.typing: return
+        left = s.im.get_preedit_string()[0]; t = s.text(left); s.typing = None; s.im.reset(); s.im.focus_out(); s.da.queue_draw()
+        if keep and t[4].strip(): s.done.append(t); s.undone = []
+    def undo(s):
+        s.typed()
+        if s.done: s.undone.append(s.done.pop()); s.da.queue_draw()
+    def redo(s):
+        if s.undone: s.done.append(s.undone.pop()); s.da.queue_draw()
+    def set(s, m): s.typed(False); s.mode, s.tool, s.hov, s.done, s.undone = m, None, None, [], []; s.sel = (0, 0, s.W, s.H) if m == 'screen' else None; s.fill(); s.da.queue_draw()
     def delay(s): s.wait = {0: 3, 3: 10, 10: 0}[s.wait]; s.fill()
     def draw(s, w, c):
-        Gdk.cairo_set_source_pixbuf(c, s.px, 0, 0); c.paint(); c.set_source_rgba(.03, .05, .09, .62); W, H = s.px.get_width(), s.px.get_height(); r = s.sel or (s.hov if s.mode == 'window' else None); c.rectangle(0, 0, W, H)
+        c.set_source_surface(s.pic, 0, 0); c.paint(); W, H = s.W, s.H; r = s.sel or (s.hov if s.mode == 'window' else None)
+        if r: c.save(); c.rectangle(*r); c.clip(); [paint(c, *m) for m in s.done + ([s.now] if s.now else [])]; s.typing and s.caret(c); c.restore()
+        c.set_source_rgba(.03, .05, .09, .62); c.rectangle(0, 0, W, H)
         if r: c.rectangle(*r); c.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
         c.fill()
-        if r: c.rectangle(r[0] + 1, r[1] + 1, r[2] - 2, r[3] - 2); c.set_source_rgb(.48, .68, 1); c.set_line_width(2); c.stroke(); c.select_font_face('Figtree'); c.set_font_size(14); t = f'{int(r[2])} × {int(r[3])}'; x, y = r[0] + 4, min(r[1] + r[3] + 22, H - 8); c.set_source_rgb(.1, .13, .19); c.rectangle(x - 6, y - 16, c.text_extents(t).width + 14, 23); c.fill(); c.set_source_rgb(.87, .9, .95); c.move_to(x, y); c.show_text(t)
-    def at(s, x, y): return next(((max(a, 0), max(b, 0), min(a + w, s.px.get_width()) - max(a, 0), min(b + h, s.px.get_height()) - max(b, 0)) for a, b, w, h in s.wins if a <= x < a + w and b <= y < b + h), None)
+        if r: c.rectangle(r[0] + 1, r[1] + 1, r[2] - 2, r[3] - 2); c.set_source_rgb(.48, .68, 1); c.set_line_width(2); c.stroke(); c.select_font_face('Figtree'); c.set_font_size(14); t = f'{int(r[2])} × {int(r[3])}'; x, y = (r[0] + 6, r[1] - 12) if r[1] > 28 and not s.above else (r[0] + 14, r[1] + 26); c.set_source_rgb(.1, .13, .19); c.rectangle(x - 6, y - 16, c.text_extents(t).width + 14, 23); c.fill(); c.set_source_rgb(.87, .9, .95); c.move_to(x, y); c.show_text(t)
+    def caret(s, c):
+        m = s.text(s.im.get_preedit_string()[0]); paint(c, *m); l = words(c, m[2], m[3], m[4]); k = l.get_cursor_pos(len(m[4].encode()))[0]; x, y = m[3][0][0] + k.x / Pango.SCALE + 1, m[3][0][1] + k.y / Pango.SCALE; h = k.height / Pango.SCALE
+        c.set_source_rgb(*rgb(s.colour)); c.set_line_width(2); c.move_to(x, y + 2); c.line_to(x, y + h - 2); c.stroke(); p = l.get_pixel_size(); c.set_line_width(1); c.set_dash([4, 3]); c.set_source_rgba(.48, .68, 1, .9); c.rectangle(int(m[3][0][0]) - 5.5, int(m[3][0][1]) - 3.5, max(p[0], 12) + 12, p[1] + 7); c.stroke(); c.set_dash([])
+        q = Gdk.Rectangle(); q.x, q.y, q.width, q.height = int(x), int(y), 1, int(h); s.im.set_cursor_location(q)
+    def at(s, x, y): return next(((max(a, 0), max(b, 0), min(a + w, s.W) - max(a, 0), min(b + h, s.H) - max(b, 0)) for a, b, w, h in s.wins if a <= x < a + w and b <= y < b + h), None)
     def press(s, w, e):
+        if e.type != Gdk.EventType.BUTTON_PRESS: return True
         if e.button != 1: return Gtk.main_quit()
-        if s.mode == 'area': s.down = (e.x_root, e.y_root); s.sel = None
-        elif s.mode == 'window' and s.hov: s.sel = s.hov; s.take()
+        if s.sel and s.tool == 'text': s.start(e.x_root, e.y_root)
+        elif s.sel and s.tool: s.now = (s.tool, s.colour, SIZES[s.size], [(e.x_root, e.y_root)]); s.bars.set_opacity(0); s.cursor()
+        elif s.mode == 'area': s.down = (e.x_root, e.y_root); s.sel = None; s.fill(); s.bars.set_opacity(0)
+        elif s.mode == 'window' and s.at(e.x_root, e.y_root): s.sel = s.at(e.x_root, e.y_root); s.fill(); s.da.queue_draw()
     def move(s, w, e):
-        if s.down: a, b = s.down; s.sel = (min(a, e.x_root), min(b, e.y_root), abs(a - e.x_root), abs(b - e.y_root)); s.da.queue_draw()
-        elif s.mode == 'window':
-            h = s.at(e.x_root, e.y_root)
+        x, y = e.x_root, e.y_root
+        if s.now:
+            t, p = s.now[0], s.now[3]
+            if t == 'edit': p.append((x, y))
+            else:
+                a, b = p[0]; dx, dy = x - a, y - b
+                if e.state & Gdk.ModifierType.SHIFT_MASK: # a true square or circle; lines in steps of 45 degrees
+                    if t in ('square', 'circle'): m = max(abs(dx), abs(dy)); dx, dy = math.copysign(m, dx), math.copysign(m, dy)
+                    else: n, k = math.hypot(dx, dy), round(math.atan2(dy, dx) / (math.pi / 4)) * math.pi / 4; dx, dy = n * math.cos(k), n * math.sin(k)
+                p[1:] = [(a + dx, b + dy)]
+            s.da.queue_draw()
+        elif s.down: a, b = s.down; s.sel = (min(a, x), min(b, y), abs(a - x), abs(b - y)); s.da.queue_draw()
+        elif s.mode == 'window' and not s.sel:
+            h = s.at(x, y)
             if h != s.hov: s.hov = h; s.da.queue_draw()
     def rel(s, w, e):
-        if s.down: s.down = None; s.sel = s.sel if s.sel and s.sel[2] > 5 and s.sel[3] > 5 else None; s.da.queue_draw()
-    def key(s, w, e): k = Gdk.keyval_name(e.keyval); k == 'Escape' and Gtk.main_quit(); k in ('Return', 'KP_Enter', 'space') and s.take(); return True
-    def take(s):
-        r = [int(x) for x in (s.sel or (0, 0, s.px.get_width(), s.px.get_height()))]; r[2:] = max(r[2], 1), max(r[3], 1)
-        def go(p): Gdk.Display.get_default().get_default_seat().ungrab(); s.w.hide(); save(p.new_subpixbuf(*r)); return False
-        if not s.wait: return go(s.px)
-        Gdk.Display.get_default().get_default_seat().ungrab(); s.w.hide(); GLib.timeout_add_seconds(s.wait, lambda: go(grab()))
+        if s.now:
+            if len(s.now[3]) > 1: s.done.append(s.now); s.undone = []
+            s.now = None
+        elif s.down: s.down = None; s.sel = s.sel if s.sel and s.sel[2] > 5 and s.sel[3] > 5 else None; s.fill()
+        s.bars.set_opacity(1); s.cursor(); s.da.queue_draw()
+    def key(s, w, e):
+        k = (Gdk.keyval_name(e.keyval) or '').lower(); ctrl = e.state & Gdk.ModifierType.CONTROL_MASK
+        if s.typing and not ctrl:
+            if s.im.filter_keypress(e): return True
+            if k == 'escape': s.typed(False)
+            elif k == 'backspace': s.typing[1] = s.typing[1][:-1]; s.da.queue_draw()
+            elif k in ('return', 'kp_enter'): s.write('\n') if e.state & Gdk.ModifierType.SHIFT_MASK else s.typed()
+            return True
+        if ctrl: f = {'v': lambda: s.typing and s.write(Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text() or ''), 'c': lambda: s.take(copy), 's': lambda: s.take(save), 'z': s.redo if e.state & Gdk.ModifierType.SHIFT_MASK else s.undo, 'y': s.redo}.get(k)
+        else: f = {'escape': Gtk.main_quit, 'return': lambda: s.take(save), 'kp_enter': lambda: s.take(save), 'space': lambda: s.take(save)}.get(k)
+        f and f(); return True
+    def take(s, how):
+        s.typed(); r = [int(x) for x in (s.sel or (s.mode == 'window' and s.hov) or (0, 0, s.W, s.H))]; r[2:] = max(min(r[2], s.W - r[0]), 1), max(min(r[3], s.H - r[1]), 1); Gdk.Display.get_default().get_default_seat().ungrab(); s.w.hide()
+        def go(p):
+            i = cairo.ImageSurface(cairo.FORMAT_RGB24, r[2], r[3]); c = cairo.Context(i); c.translate(-r[0], -r[1]); Gdk.cairo_set_source_pixbuf(c, p, 0, 0); c.paint(); [paint(c, *m) for m in s.done]; finish(Gdk.pixbuf_get_from_surface(i, 0, 0, r[2], r[3]), how); Gtk.main_quit(); return False
+        if s.wait: GLib.timeout_add_seconds(s.wait, lambda: go(grab()))
+        else: GLib.idle_add(go, s.px)
+def finish(px, *how):
+    try: f = save(px) if save in how else None
+    except (OSError, GLib.Error) as e: return tell('Screenshot not saved', str(e))
+    c = copy(px) if copy in how else None
+    if f: tell('Screenshot saved', os.path.basename(f) + ('\nAlso copied, ready to paste' if c else ''), f)
+    elif c: tell('Screenshot copied', 'Ready to paste')
+    if c is False: tell('Screenshot not copied', 'The clipboard did not take it')
 GLib.set_prgname('devzos-screenshot'); c = load_css(); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), c, 900)
-if 'screen' in sys.argv[1:]: save(grab())
-else: Shot()
-Gtk.main()
+if 'screen' in sys.argv[1:]: finish(grab(), save, copy)
+else: Shot(); Gtk.main()
