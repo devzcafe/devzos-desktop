@@ -57,7 +57,8 @@ Chhobi-r nombor dhore. Kaj shesh hole [x]. ISO shudhu user bolle.
 - [x] Code: signed repo (packaging/make-repo.sh), Release workflow, package-e thikana ar key, testing ar stable
 - [ ] User: public repo `packages`, key, secret, Pages (packaging/RELEASE.md), tarpor prothom release
 - [ ] Taskbar-e update prompt ar "ki notun"
-- [ ] devzOS-er nijer license thik kora (user bolbe)
+- [x] License: GPL-3.0-or-later (font Figtree: OFL)
+- [ ] installer/map.png kotha theke esheche ta nishchit kora
 
 ## ISO
 - [x] iso/build-iso.sh: khali Debian 13 + devzos-desktop package, laptop-er kichu dhoke na. 1.0.0 = 1.1 GB (2026-12-31), Ventoy pendrive-e
