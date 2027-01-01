@@ -1,10 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Git
-Comment=Changes, history and branches
-Exec=devz-git %f
+Comment=Changes, history, branches and GitHub
+Exec=devz-git %u
 TryExec=git
 Icon=devzos-git
 Categories=Development;
-Keywords=commit;branch;push;version;
+Keywords=commit;branch;push;version;github;clone;
+MimeType=x-scheme-handler/x-github-client;
 StartupWMClass=devzos-git

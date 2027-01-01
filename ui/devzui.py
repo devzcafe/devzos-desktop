@@ -311,14 +311,15 @@ class App(Gtk.Application):
     def told(s, good):
         "a done() for admin(): show the outcome"
         return lambda ok, m: s.say(good if ok else (m or 'It did not work'))
-    def ask(s, title, fields=(), go='OK', text=None, red=False):
-        "small window; fields: [(key, label, secret, start)]. Returns a dict, or None"
+    def ask(s, title, fields=(), go='OK', text=None, red=False, extra=None, back='Cancel'):
+        "small window; fields: [(key, label, secret, start)]; extra: one more widget. Returns a dict, or None"
         d = cls(Gtk.Dialog(transient_for=s.win, modal=True, title=title), 'devz', 'dlg'); d.set_default_size(430, -1); b = d.get_content_area(); b.set_spacing(8)
         for m in ('start', 'end', 'top', 'bottom'): getattr(b, 'set_margin_' + m)(20)
         b.add(label(title, 'h3')); text and b.add(label(text, 'dim', wrap=True)); es = {}
         for k, t, secret, st in fields:
             b.add(label(t)); e = Gtk.Entry(text=st or '', visibility=not secret, activates_default=True); b.add(e); es[k] = e
-        h = box(False, 8, halign=Gtk.Align.END, margin_top=10); ok = button(go, lambda: d.response(1), 'red' if red else 'go'); h.add(button('Cancel', lambda: d.response(0))); h.add(ok); b.add(h); ok.set_can_default(True); ok.grab_default(); d.show_all()
+        if extra: b.add(extra)
+        h = box(False, 8, halign=Gtk.Align.END, margin_top=10); ok = button(go, lambda: d.response(1), 'red' if red else 'go'); back and h.add(button(back, lambda: d.response(0))); h.add(ok); b.add(h); ok.set_can_default(True); ok.grab_default(); d.show_all()
         next(iter(es.values()), ok).grab_focus(); r = d.run(); v = {k: e.get_text() for k, e in es.items()}; d.destroy(); return v if r == 1 else None
 
 class Stage(Gtk.Overlay):

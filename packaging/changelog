@@ -9,6 +9,7 @@ devzos-desktop (1.0.2) trixie; urgency=medium
   * New versions of devzOS install by themselves, once a day. Settings > Updates turns this off.
   * Start menu: Software, Settings and Devz Corner on the right side open again.
   * Less memory: the Bangla keyboard starts with the first Super+Space, or at login when it was used in the last 14 days.
+  * Git does what GitHub Desktop does: single lines in a commit, undo and change commits, move and join them, throw changes away, compare, rebase, solve conflicts, clone, publish on GitHub and pull requests.
 
  -- DevzCafe <devzcafe@users.noreply.github.com>  Thu, 31 Dec 2026 20:00:00 +0600
 

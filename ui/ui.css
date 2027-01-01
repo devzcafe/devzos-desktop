@@ -35,6 +35,9 @@ window.devz, .devz .content { background: @win; color: @fg; }
 .devz iconview { background: none; color: @fg; border-radius: 12px; } .devz iconview:selected { background: @sel; color: @selfg; } .devz .content treeview, .devz .content treeview header button { background: @win; } .devz .content treeview:selected { background: @sel; } .fmenu { padding: 6px; } .fmenu .dim { color: @dim; font-size: 12px; margin-left: 26px; }
 .devz .dotn { border-radius: 12px; min-width: 24px; min-height: 24px; font-size: 12px; font-weight: 600; } .devz .dotn.now { background: @accent; color: #fff; } .devz .dotn.ok { background: #1f6b46; } .devz .dotn.later { background: @btn; color: @dim; } .devz .b { font-weight: 600; } .devz .kbr .keycap { min-width: 22px; min-height: 26px; }
 
+/* Git */
+.devz .hit + .hit > .rw { border-top: 1px solid @border; } .devz .hit.on { background: @sel; } .devz button.flat.on { background: @sel; } .devz .gut { min-width: 5px; background: none; } .devz .gut.can { background: @line; } .devz .gut.on { background: @accent; } .devz .hunk { background: @panel; }
+
 /* Files */
 .files .frame1 { border: 1px solid @border; } .files .topbar { background: @panel; border-bottom: 1px solid @border; } .files .footbar { background: @panel; border-top: 1px solid @border; padding: 5px 18px; } .files .footbar scale { padding: 6px 4px; } .files .footbar .pt { font-size: 12.5px; }
 .files button.ic { border-radius: 10px; padding: 0 9px; min-height: 34px; } .files button.ic:disabled { background: none; opacity: .4; } .files button.ic.on { background: @sel; } .files .segs { background: @card; border-radius: 10px; padding: 2px; } .files .segs button.seg { border-radius: 8px; min-height: 30px; padding: 0 10px; } .files .segs button.seg.on { background: @sel; }

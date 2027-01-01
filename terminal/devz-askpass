@@ -20,9 +20,9 @@ if kind and not yes:
         if pw: print(pw); sys.exit(0)
 from devzui import *
 GLib.set_prgname('devzos-terminal'); Gdk.set_program_class('devzos-terminal'); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), load_css(), 900)
-d = cls(Gtk.Dialog(title=NAME or 'SSH'), 'devz', 'dlg'); d.set_default_size(470, -1); d.set_position(Gtk.WindowPosition.CENTER); d.set_keep_above(True); d.set_icon_name('devzos-terminal'); e = latin(Gtk.Entry(visibility=False, activates_default=True)); ck = Gtk.CheckButton(label='Save it in the keyring', active=False)
+d = cls(Gtk.Dialog(title=NAME or 'SSH'), 'devz', 'dlg'); d.set_default_size(470, -1); d.set_position(Gtk.WindowPosition.CENTER); d.set_keep_above(True); d.set_icon_name('devzos-terminal'); user = low.startswith('username for'); e = latin(Gtk.Entry(visibility=user, activates_default=True)); ck = Gtk.CheckButton(label='Save it in the keyring', active=False)
 if yes: fp = re.search(r'(\S+) key fingerprint is:?\s*(\S+)', P); w = [label('Connect to a new server?', 'h3'), label(f"{NAME or 'This server'} is not known on this computer yet. Go on only if you expect that.", 'dim', wrap=True)] + ([label(f'{fp[1]}  {fp[2]}'.rstrip('.'), 'mono', wrap=True, selectable=True)] if fp else [label(P, wrap=True)])
-else: w = [label('The password was not right' if again else 'Password needed', 'h3'), label(NAME and f'{NAME}, {WHO}' or '', 'dim'), label(P.strip().rstrip(':'), wrap=True), e] + ([ck] if kind and I else [])
+else: w = [label('The password was not right' if again else 'Who are you there?' if user else 'Password needed', 'h3'), label(NAME and f'{NAME}, {WHO}' or '', 'dim'), label(P.strip().rstrip(':'), wrap=True), e] + ([ck] if kind and I else [])
 b = box(False, 8, halign=Gtk.Align.END, margin_top=8); ok = button('Trust and connect' if yes else 'Connect', lambda: d.response(1), 'go'); b.add(button('Cancel', lambda: d.response(0))); b.add(ok); d.get_content_area().add(box(True, 10, *w, b, margin=20)); ok.set_can_default(True); ok.grab_default(); d.show_all(); e.grab_focus() if not yes else None
 if d.run() != 1: sys.exit(1)
 if yes: print('yes'); sys.exit(0)
