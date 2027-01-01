@@ -29,6 +29,9 @@ if [ -s packaging/devzos-archive.asc ]; then i 644 usr/share/keyrings packaging/
 # ---- system settings, below what the administrator writes in /etc
 s(){ mkdir -p "$R/$(dirname "$1")"; printf "$2" > "$R/$1"; }
 s usr/lib/systemd/logind.conf.d/50-devzos.conf '[Login]\nHandlePowerKey=ignore\n'; s usr/lib/systemd/journald.conf.d/50-devzos.conf '[Journal]\nSystemMaxUse=50M\n'; s usr/lib/sysctl.d/60-devzos.conf 'vm.swappiness=100\nvm.page-cluster=0\n'
+# the watcher that lets a running upgrade finish before the computer goes off takes 18 MB, so it runs only during an upgrade
+s usr/lib/systemd/system/unattended-upgrades.service.d/50-devzos.conf '[Unit]\nConditionPathExists=/run/devzos-upgrading\n'
+s usr/lib/systemd/system/apt-daily-upgrade.service.d/50-devzos.conf '[Service]\nExecStartPre=-/usr/bin/touch /run/devzos-upgrading\nExecStartPre=-/usr/bin/systemctl --no-block start unattended-upgrades.service\nExecStopPost=-/usr/bin/rm -f /run/devzos-upgrading\nExecStopPost=-/usr/bin/systemctl --no-block stop unattended-upgrades.service\n'
 s usr/share/lightdm/lightdm.conf.d/50-devzos.conf '[Seat:*]\ngreeter-session=devz-greeter\nuser-session=icewm-session\ngreeter-hide-users=false\n'; s usr/share/xgreeters/devz-greeter.desktop '[Desktop Entry]\nName=devzOS login\nExec=/usr/libexec/devz-greeter-run\nType=Application\n'
 # ---- boot: kept in /usr/share, put in place by postinst
 G=usr/share/devzos/boot; i 644 $G/theme boot/grub/*.*; i 755 $G boot/grub-part; i 644 $G boot/menu.py; i 644 $G/theme/icons boot/grub/icons/*.png; i 644 usr/share/plymouth/themes/devzos boot/plymouth/*; i 644 etc/default/grub.d packaging/files/devzos.cfg
