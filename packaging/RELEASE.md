@@ -20,7 +20,7 @@
 - Shudhu `.md` ba `iso/` bodlale notun version jay na.
 
 ## ISO
-Actions > ISO > Run workflow. Shesh hole Releases-e draft hishebe thake. Prothom release-er **por** banaben, tar age update-er thikana khali.
+Shudhu boro version-e (1 theke 2) lage. Actions > ISO > Run workflow. Title ar release notes nije theke boshe: lekha `iso-notes.md` theke, notun ki ache `changelog` theke. Shesh hole Releases-e draft hishebe thake. Prothom release-er **por** banaben, tar age update-er thikana khali.
 Protibar notun ISO lagbe na: purono ISO diye setup dileo computer notun version niye ney.
 
 ## Nijer computer-e testing
