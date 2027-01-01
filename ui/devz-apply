@@ -40,10 +40,15 @@ do_input(){ sp=$(num mouse_speed 50); tp=$(num pad_speed 60); f(){ awk "BEGIN{pr
       *) set_ "libinput Accel Speed" "$(f "$sp")"; set_ "libinput Natural Scrolling Enabled" "$(num mouse_natural 0)";; esac; set_ "libinput Left Handed Enabled" "$(num mouse_left 0)"; done; }
 do_keys(){ r=$(num key_speed 50); xset r rate $((620-r*4)) $((12+r*4/10)); }
 do_ibus(){ [ "$(num ibus_ready 0)" = 1 ] && return; e=$(get kb_engines 'xkb:us::eng,ibus-avro'); case $e in *[!a-z:,_-]*) e=xkb:us::eng,ibus-avro;; esac; e="['$(echo "$e" | sed "s/,/','/g")']"; gsettings set org.freedesktop.ibus.general preload-engines "$e" && gsettings set org.freedesktop.ibus.general engines-order "$e" && echo 'ibus_ready=1' >> "$F"; } # IBus alone would keep only English
-do_lang(){ c=$(ibus engine 2>/dev/null); f=; p=; for e in $(gsettings get org.freedesktop.ibus.general preload-engines | tr -d "[],'"); do : "${f:=$e}"; [ "$p" ] && { ibus engine "$e"; return; }; [ "$e" = "$c" ] && p=1; done; [ "$f" ] && ibus engine "$f"; }
+engines(){ gsettings get org.freedesktop.ibus.general preload-engines 2>/dev/null | tr -d "[],'"; }
+ibus_start(){ (setsid ibus-daemon -drxR >/dev/null 2>&1 9>&- &); }
+do_login_ibus(){ command -v ibus-daemon >/dev/null || return; set -- $(engines); # IBus takes 50 to 70 MB, so it starts here only for who needs it: another first layout, or Bangla used in the last 14 days
+  [ "${1:-xkb:us::eng}" != xkb:us::eng ] || { [ $# -gt 1 ] && [ "$(find "$C/kb-used" -mtime -14 2>/dev/null)" ]; } && ibus_start; }
+do_lang(){ exec 9>"${XDG_RUNTIME_DIR:-/tmp}/devzos-lang.lock"; flock -n 9 || return; c=; if running ibus-daemon; then c=$(ibus engine 2>/dev/null); else set -- $(engines); [ $# -gt 1 ] || return; ibus_start; n=0; until [ "$(ibus engine 2>/dev/null)" ] || [ $n -ge 40 ]; do sleep .1; n=$((n+1)); done; c=$1; fi
+  f=; p=; for e in $(engines); do : "${f:=$e}"; [ "$p" ] && { ibus engine "$e"; return; }; [ "$e" = "$c" ] && p=1; done; [ "$f" ] && ibus engine "$f"; }
 do_autostart(){ for f in "$HOME"/.config/autostart/*.desktop; do [ -f "$f" ] && ! grep -qi '^Hidden=true' "$f" && { gio launch "$f" >/dev/null 2>&1 || sh -c "$(sed -n 's/^Exec=//p' "$f" | head -1 | sed 's/ *%[a-zA-Z]//g')" >/dev/null 2>&1; } & done; }
 put(){ sed -i "/^$1=/d" "$F"; echo "$1=$2" >> "$F"; }
 do_dark(){ isdark && put theme light || put theme dark; do_theme; } # the two buttons in quick settings
 do_nightlight(){ [ "$(num night 0)" = 1 ] && put night 0 || put night 1; do_night now; }
 ALL=; if [ "$1" = all ]; then ALL=1; [ -f "$F" ] || printf '[devzos]\n' > "$F"; cmp -s /usr/share/devzos/dunstrc "$HOME/.config/dunst/dunstrc" || cp /usr/share/devzos/dunstrc "$HOME/.config/dunst/dunstrc"; do_screen; do_theme; do_night; do_lock; do_input; do_keys; do_ibus; exit 0; fi
-while [ $# -gt 0 ]; do case $1 in theme|notify|screen|lock|input|keys|autostart|night|ibus|lang|dark|nightlight) do_$1;; night-now) do_night now;; esac; shift; done
+while [ $# -gt 0 ]; do case $1 in theme|notify|screen|lock|input|keys|autostart|night|ibus|login_ibus|lang|dark|nightlight) do_$1;; night-now) do_night now;; esac; shift; done

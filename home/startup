@@ -6,5 +6,5 @@ xdg-user-dirs-update
 (n=0; while [ $n -lt 5 ]; do s=$(date +%s); /usr/libexec/devz-shell 2>"$HOME/.cache/devz-shell.log"; [ $(($(date +%s)-s)) -gt 30 ] && n=0 || n=$((n+1)); xset q >/dev/null 2>&1 || exit; sleep 1; done) &
 (dunst & sleep 2; /usr/libexec/devz-apply autostart) &
 /usr/libexec/devz-auth 2>"$HOME/.cache/devz-auth.log" & # asks for the password
-command -v ibus-daemon >/dev/null && ibus-daemon -drxR &
+/usr/libexec/devz-apply login_ibus &
 (sleep 4; devz-welcome first) &
