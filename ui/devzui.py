@@ -1,9 +1,10 @@
 # Small shared kit for devzOS's own apps: window, side list, cards, rows, choices kept in settings.ini, and work done off the main thread.
 import os, sys, re, subprocess, threading, configparser
-os.environ['NO_AT_BRIDGE'] = '1'
+os.environ['NO_AT_BRIDGE'] = '1'; os.environ['GDK_GL'] = 'disable'  # no 3D driver for plain windows
 import gi
 gi.require_version('Gtk', '3.0'); gi.require_version('Gdk', '3.0')
 from gi.repository import Gtk, Gdk, GLib, Gio, GdkPixbuf, Pango
+os.environ.pop('GDK_GL', None)  # what we start may use it
 DATA = '/usr/share/devzos'; CONF = os.path.join(GLib.get_user_config_dir(), 'devzos'); INI = os.path.join(CONF, 'settings.ini')
 
 class Conf:

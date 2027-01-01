@@ -12,6 +12,7 @@ devzos-desktop (1.0.2) trixie; urgency=medium
   * Git does what GitHub Desktop does: single lines in a commit, undo and change commits, move and join them, throw changes away, compare, rebase, solve conflicts, clone, publish on GitHub and pull requests.
   * Less memory: the password window is loaded only when a password is needed.
   * Less memory: the watcher of system upgrades runs only during an upgrade.
+  * Apps of devzOS no longer load the 3D driver.
 
  -- DevzCafe <devzcafe@users.noreply.github.com>  Thu, 31 Dec 2026 20:00:00 +0600
 
